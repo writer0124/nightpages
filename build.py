@@ -149,18 +149,25 @@ def bool_field(meta, field, path):
     return value
 
 
-DISCUSSION_PLATFORMS = {'facebook': 'Facebook', 'instagram': 'Instagram', 'threads': 'Threads'}
+DISCUSSION_PLATFORMS = {'facebook': 'Facebook', 'threads': 'Threads', 'instagram': 'Instagram', 'x': 'X'}
+DISCUSSION_ICON_PATHS = {
+    'facebook': '<path d="M14 21v-8h3l.5-4H14V7c0-1.2.4-2 2-2h2V1.4A25 25 0 0 0 15 1c-3 0-5 1.8-5 5v3H7v4h3v8z"/>',
+    'threads': '<path d="M16.9 8.1c-.5-2.6-2.2-4.1-4.8-4.1C8.3 4 6 6.9 6 12s2.3 8 6.1 8c3.5 0 5.9-2.1 5.9-5.1 0-2.8-2.2-4.4-5.2-4.4-2.4 0-4 1.2-4 3 0 1.7 1.2 2.8 2.9 2.8 2.5 0 3.8-2.2 3.8-5.7 0-2.4-1.1-3.7-3.2-3.7-1.4 0-2.5.6-3.1 1.7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    'instagram': '<rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="17.5" cy="6.5" r="1"/>',
+    'x': '<path d="M18.9 2H22l-6.8 7.8L23.2 22H17l-4.9-7.4L5.6 22H2.4l8.2-9.4L.8 2h6.4l4.5 6.8L18.9 2zm-1.1 18h1.7L6.2 4H4.4l13.4 16z"/>',
+}
 DISCUSSION_HOSTS = {
     'facebook': {'facebook.com', 'www.facebook.com', 'm.facebook.com'},
     'instagram': {'instagram.com', 'www.instagram.com'},
     'threads': {'threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'},
+    'x': {'x.com', 'www.x.com'},
 }
 
 
 def discussion_links(meta, path):
     value = meta.get('discussionLinks', {})
     if not isinstance(value, dict) or any(key not in DISCUSSION_PLATFORMS for key in value):
-        fail(path, 'discussionLinks', '必須是 facebook、instagram、threads 貼文網址的物件')
+        fail(path, 'discussionLinks', '必須是 facebook、threads、instagram、x 貼文網址的物件')
     result = {}
     for platform in DISCUSSION_PLATFORMS:
         if platform not in value:
@@ -187,9 +194,11 @@ def discussion_links(meta, path):
                         or re.fullmatch(r'/share/[prv]/[^/]+/?', route)
                         or (route in ('/permalink.php', '/story.php') and query.get('story_fbid') and query.get('id')))
         elif platform == 'instagram':
-            post = bool(re.fullmatch(r'/(?:p|reel)/[A-Za-z0-9_-]+/?', route))
-        else:
+            post = bool(re.fullmatch(r'/(?:[A-Za-z0-9_.]+/)?(?:p|reel)/[A-Za-z0-9_-]+/?', route))
+        elif platform == 'threads':
             post = bool(re.fullmatch(r'/@[^/]+/post/[A-Za-z0-9_-]+/?', route))
+        else:
+            post = bool(re.fullmatch(r'/[A-Za-z0-9_]{1,15}/status/[0-9]+/?', route))
         if not post:
             fail(path, field, '請填貼文永久連結，不是個人主頁、登入或分享對話框')
         result[platform] = link
@@ -370,9 +379,9 @@ def discussion_section(book):
     links = book.get('discussionLinks', {})
     if not links:
         return ''
-    anchors = ''.join(a(esc(links[key]), '到 ' + label + ' 留言', 'discussion-link', 'target="_blank" rel="noopener noreferrer"')
+    anchors = ''.join(a(esc(links[key]), '<svg class="discussion-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + DISCUSSION_ICON_PATHS[key] + '</svg><span>到 ' + label + ' 留言</span>', 'discussion-link', 'target="_blank" rel="noopener noreferrer"')
                       for key, label in DISCUSSION_PLATFORMS.items() if key in links)
-    return '<section class="discussion-section" aria-label="本作品讀後交流"><h2 class="section-title">讀後交流</h2><div class="discussion-links">' + anchors + '</div></section>'
+    return '<section class="discussion-section" aria-label="本作品讀後交流"><h2 class="section-title">讀後交流</h2><p class="discussion-invitation">讀到這裏，有甚麼想說？歡迎到以下貼文留言，分享你的閱讀感受。</p><div class="discussion-links">' + anchors + '</div></section>'
 
 
 def age_entry(toc=False):
