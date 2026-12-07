@@ -1,0 +1,632 @@
+#!/usr/bin/env python3
+"""零外部套件小說靜態建置；預設僅公開白名單，私稿須明確本機參數。"""
+import hashlib
+import base64
+import argparse
+import sys
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+import datetime as dt
+import html
+import json
+import os
+import posixpath
+import re
+import shutil
+import stat
+import tempfile
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parent
+RESERVED = {'con', 'prn', 'aux', 'nul'} | {f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10)}
+
+
+def fail(path, field, message):
+    raise ValueError(f'{path}: {field} — {message}')
+
+
+def parse_frontmatter(text):
+    text = text.lstrip('\ufeff')
+    match = re.match(r'\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)', text, re.S)
+    if not match:
+        return {}, text
+    meta = {}
+    for line in match[1].splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        if ':' not in line:
+            raise ValueError('front matter 每行須為 key: value')
+        key, value = (v.strip() for v in line.split(':', 1))
+        if key in meta:
+            raise ValueError(f'front matter 重複欄位 {key}')
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '\"\'':
+            value = json.loads(value) if value.startswith(chr(34)) else value[1:-1]
+        elif value == 'true':
+            value = True
+        elif value == 'false':
+            value = False
+        elif re.fullmatch(r'-?\d+', value):
+            value = int(value)
+        meta[key] = value
+    return meta, text[match.end():]
+
+
+def esc(value):
+    return html.escape(str(value), quote=True)
+
+
+def inline(text, linkmap=None):
+    linkmap = linkmap or {}
+    tokens = []
+    def token(value):
+        tokens.append(value)
+        return f'\x01{len(tokens)-1}\x02'
+    text = re.sub(r'\\([\\`*{}\[\]()#+.!_>~-])', lambda m: token(esc(m[1])), text)
+    def link(match):
+        label, target = match[1], match[2]
+        target = linkmap.get(target, target)
+        if not (target.startswith('/') and not target.startswith('//')) and urlsplit(target).scheme not in ('https', 'http'):
+            return token(esc(label))
+        return token('<a href="' + esc(target) + '">' + esc(label) + '</a>')
+    text = re.sub(r'\[([^\]\n]+)\]\(([^()\s]+)\)', link, text)
+    result = esc(text)
+    result = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', result)
+    result = re.sub(r'\*(.+?)\*', r'<em>\1</em>', result)
+    return re.sub(r'\x01(\d+)\x02', lambda m: tokens[int(m[1])], result)
+
+
+def md_to_html(text, title='', sections=None, linkmap=None):
+    # Omit duplicated export title and standalone terminal next-chapter hints only; source bytes remain intact.
+    text = text.replace('\r\n', '\n')
+    blocks = re.split(r'\n[ \t]*\n', text.strip())
+    if blocks and blocks[0] == '# ' + title:
+        blocks = blocks[1:]
+    if blocks and re.fullmatch(r'下一章：〈(?:\[[^\]\r\n]+\]\([^()\s]+\)|[^〈〉\r\n]+)〉', blocks[-1].strip()):
+        blocks = blocks[:-1]
+    result, section_index = [], 0
+    sections = sections or []
+    for block in blocks:
+        if not block.strip(): continue
+        block = block.strip()
+        if block in sections:
+            section_index += 1
+            result.append(f'<h2 id="section-{section_index}" class="reader-section">{esc(block)}</h2>')
+        elif block == '<p><br class="smart"></p>':
+            result.append('<p class="reader-blank" aria-hidden="true"><br></p>')
+        elif block in ('---', '***', '* * *'):
+            result.append('<hr class="reader-divider">')
+        elif re.match(r'^#{1,3} ', block):
+            heading, content = block.split(' ', 1)
+            level = max(2, len(heading))
+            result.append(f'<h{level}>{inline(content, linkmap)}</h{level}>')
+        elif block.startswith('> '):
+            result.append('<blockquote><p>' + '<br>'.join(inline(v[2:] if v.startswith('> ') else v, linkmap) for v in block.splitlines()) + '</p></blockquote>')
+        else:
+            result.append('<p>' + '<br>'.join(inline(v, linkmap) for v in block.splitlines()) + '</p>')
+    if sections and section_index != len(sections): raise ValueError('Section headings do not match source')
+    return '\n'.join(result)
+
+
+def text_field(meta, field, path, default=None):
+    value = meta.get(field, default)
+    if not isinstance(value, str) or (default is None and not value.strip()):
+        fail(path, field, '必須是非空文字')
+    return value
+
+
+def slug_field(meta, path):
+    value = text_field(meta, 'slug', path)
+    if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', value) or value in RESERVED:
+        fail(path, 'slug', '只可用小寫英數與中間連字號，不能使用保留名稱')
+    return value
+
+
+def date_field(meta, path):
+    value = text_field(meta, 'updatedAt', path)
+    try:
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+            raise ValueError()
+        dt.date.fromisoformat(value)
+    except ValueError:
+        fail(path, 'updatedAt', '必須為有效 YYYY-MM-DD 日期')
+    return value
+
+
+def within(path, parent):
+    return path.resolve().is_relative_to(parent.resolve())
+
+
+def eligible(meta):
+    return meta.get('published') is True and meta.get('privatePreview', False) is False and str(meta.get('status', '')).strip().lower() != 'draft'
+
+
+def bool_field(meta, field, path):
+    value = meta.get(field, False)
+    if type(value) is not bool:
+        fail(path, field, '必須為 true 或 false')
+    return value
+
+
+DISCUSSION_PLATFORMS = {'facebook': 'Facebook', 'instagram': 'Instagram', 'threads': 'Threads'}
+DISCUSSION_HOSTS = {
+    'facebook': {'facebook.com', 'www.facebook.com', 'm.facebook.com'},
+    'instagram': {'instagram.com', 'www.instagram.com'},
+    'threads': {'threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'},
+}
+
+
+def discussion_links(meta, path):
+    value = meta.get('discussionLinks', {})
+    if not isinstance(value, dict) or any(key not in DISCUSSION_PLATFORMS for key in value):
+        fail(path, 'discussionLinks', '必須是 facebook、instagram、threads 貼文網址的物件')
+    result = {}
+    for platform in DISCUSSION_PLATFORMS:
+        if platform not in value:
+            continue
+        link = value[platform]
+        field = 'discussionLinks.' + platform
+        if not isinstance(link, str) or not link or any(ord(c) <= 32 or ord(c) == 127 for c in link) or '\\' in link:
+            fail(path, field, '必須是完整 HTTPS 貼文網址')
+        try:
+            parsed = urlsplit(link)
+            valid = (parsed.scheme == 'https' and parsed.hostname in DISCUSSION_HOSTS[platform]
+                     and not parsed.username and not parsed.password and parsed.port in (None, 443))
+        except ValueError:
+            valid = False
+        if not valid:
+            fail(path, field, '請使用對應平台的 HTTPS 貼文永久連結')
+        route = unquote(parsed.path)
+        if any(ord(c) <= 32 or ord(c) == 127 for c in route) or '\\' in route:
+            fail(path, field, '貼文路徑不可含空白或控制字元')
+        if platform == 'facebook':
+            query = parse_qs(parsed.query)
+            post = bool(re.fullmatch(r'/(?:[^/]+/)?posts/[^/]+/?', route)
+                        or re.fullmatch(r'/groups/[^/]+/(?:posts|permalink)/[^/]+/?', route)
+                        or re.fullmatch(r'/share/[prv]/[^/]+/?', route)
+                        or (route in ('/permalink.php', '/story.php') and query.get('story_fbid') and query.get('id')))
+        elif platform == 'instagram':
+            post = bool(re.fullmatch(r'/(?:p|reel)/[A-Za-z0-9_-]+/?', route))
+        else:
+            post = bool(re.fullmatch(r'/@[^/]+/post/[A-Za-z0-9_-]+/?', route))
+        if not post:
+            fail(path, field, '請填貼文永久連結，不是個人主頁、登入或分享對話框')
+        result[platform] = link
+    return result
+
+
+def summarize_book(book, chapters):
+    result = dict(book)
+    result.update(chapters=chapters, chapterCount=len(chapters), firstChapter=chapters[0], latestChapter=chapters[-1],
+                  updatedAt=max(ch['updatedAt'] for ch in chapters), updatedTimestamp=max(ch['updatedTimestamp'] for ch in chapters))
+    result['volumes'] = []
+    for name in dict.fromkeys(ch['volume'] for ch in chapters):
+        matches = [ch for ch in chapters if ch['volume'] == name]
+        result['volumes'].append(dict(name=name, start=matches[0]['chapterNumber'] or matches[0]['chapterLabel'], end=matches[-1]['chapterNumber'] or matches[-1]['chapterLabel']))
+    return result
+
+
+def projection(data, ordinary=False):
+    books = []
+    for book in data['books']:
+        chapters = [ch for ch in book['chapters'] if not ordinary or not ch['ageRestricted']]
+        if chapters and (not ordinary or not book['ageRestricted']):
+            books.append(summarize_book(book, chapters))
+    books.sort(key=lambda b: (b['updatedTimestamp'], b['slug']), reverse=True)
+    books.sort(key=lambda b: not b['featured'])
+    updates = [dict(book=b, chapter=ch) for b in books for ch in b['chapters']]
+    updates.sort(key=lambda u: (u['chapter']['updatedTimestamp'], u['chapter']['order'], u['book']['slug']), reverse=True)
+    return dict(site=data['site'], books=books, recentUpdates=updates[:6], hasRestricted=any(ch['ageRestricted'] for b in data['books'] for ch in b['chapters']))
+
+
+def private_overlay(root, private_content):
+    if private_content is None: return {}
+    supplied=Path(private_content)
+    if not supplied.is_absolute(): supplied=root/supplied
+    supplied=Path(os.path.abspath(supplied))
+    resolved=supplied.resolve()
+    if resolved!=supplied or not resolved.is_dir() or resolved.is_relative_to(root.resolve()):
+        raise ValueError('私人內容須為專案以外的實際資料夾，不可為連結')
+    result={}
+    for entry in sorted(resolved.iterdir()):
+        if entry.resolve()!=entry or not entry.resolve().is_relative_to(resolved):
+            raise ValueError('私人內容不可含連結或越界路徑')
+        if entry.is_file() and entry.name in ('audit.json','README.md','README'): continue
+        if not entry.is_dir() or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*',entry.name):
+            raise ValueError('私人內容根目錄只接受作品資料夾及核對說明')
+        files=[]
+        for file in sorted(entry.iterdir()):
+            if file.resolve()!=file or not file.resolve().is_relative_to(resolved) or not file.is_file() or file.suffix!='.md':
+                raise ValueError('私人作品資料夾只接受未連結的 Markdown 章節')
+            files.append(file)
+        if not files: raise ValueError('私人作品資料夾沒有章節：'+entry.name)
+        result[entry.name]=files
+    if not result: raise ValueError('私人內容沒有章節')
+    return result
+
+
+def load_site_data(root=ROOT, release=False, private_content=None):
+    if release and private_content is not None:
+        raise ValueError('--release 不接受私人內容；請分開建置公開輸出')
+    root = Path(root).resolve()
+    overlay=private_overlay(root,private_content)
+    remaining=set(overlay)
+    raw = json.loads((root / 'data/authors.json').read_text(encoding='utf-8'))
+    site = {key: text_field(raw['site'], key, 'data/authors.json') for key in ('title', 'subtitle', 'intro')}
+    site['preview'] = not release
+    site['demoNotice'] = ''
+    content = root / 'content/published'
+    books, book_slugs = [], set()
+    for directory in sorted(content.iterdir()):
+        if not directory.is_dir() or not within(directory, content):
+            continue
+        path = directory / 'book.json'
+        if not path.is_file() or not within(path, directory):
+            continue
+        meta = json.loads(path.read_text(encoding='utf-8'))
+        if not eligible(meta) or (release and meta.get('isDemo') is not False):
+            continue
+        slug = slug_field(meta, path)
+        if slug in book_slugs:
+            fail(path, 'slug', f'重複作品 slug {slug}')
+        book_slugs.add(slug)
+        aid = text_field(meta, 'authorId', path)
+        if aid not in raw['authors']:
+            fail(path, 'authorId', f'找不到公開署名 {aid}')
+        author = {key: text_field(raw['authors'][aid], key, path, '' if key == 'bio' else None) for key in ('penName', 'bio')}
+        book = {key: text_field(meta, key, path, default) for key, default in (
+            ('title', None), ('subtitle', ''), ('status', ''), ('category', ''), ('synopsis', ''),
+            ('chapterUnit', '章'), ('coverTone', 'indigo'), ('coverEmblem', '書'))}
+        cover = meta.get('coverImage', '')
+        if cover:
+            if not isinstance(cover, str) or not re.fullmatch(r'[a-z0-9-]+\.(?:png|jpg|jpeg)', cover): fail(path, 'coverImage', '須為本機 PNG／JPEG 檔名')
+            image = root / 'src/covers' / cover
+            if not image.is_file() or not within(image, root) or not within(image, root / 'src/covers'): fail(path, 'coverImage', '找不到安全的本機封面')
+            binary=image.read_bytes()
+            valid=binary.startswith(b'\x89PNG\r\n\x1a\n') if cover.endswith('.png') else binary.startswith(b'\xff\xd8\xff') and binary.endswith(b'\xff\xd9')
+            if not valid: fail(path, 'coverImage', '封面副檔名與 PNG／JPEG 格式不符')
+            book.update(coverImage=cover, coverAlt=text_field(meta, 'coverAlt', path))
+        if book['coverTone'] not in ('indigo', 'vermilion', 'ochre'):
+            fail(path, 'coverTone', '只可用 indigo、vermilion、ochre')
+        book.update(slug=slug, author=author, featured=meta.get('featured') is True,
+                    discussionLinks=discussion_links(meta, path), ageRestricted=bool_field(meta, 'ageRestricted', path), isDemo=meta.get('isDemo') is not False, demoLabel='示範內容（佔位文字）' if meta.get('isDemo') is not False else '')
+        chapters, slugs, orders, numbers = [], set(), set(), set()
+        public_count=0
+        private_files=overlay.get(slug,[])
+        if private_files: remaining.discard(slug)
+        chapter_files=[(md,False) for md in sorted(directory.glob('*.md'))]+[(md,True) for md in private_files]
+        for md,is_private in chapter_files:
+            if not is_private and not within(md, directory):
+                continue
+            try:
+                fm, body = parse_frontmatter(md.read_text(encoding='utf-8'))
+            except ValueError as error:
+                fail(md, 'front matter', str(error))
+            if is_private:
+                if not public_count: fail(md,'privatePreview','只能延伸已有公開章節的作品')
+                if fm.get('privatePreview') is not True or fm.get('published') is not False or str(fm.get('status','')).strip().lower()=='draft':
+                    fail(md,'privatePreview','只接受明確 privatePreview: true、published: false 且非 draft 的章節')
+            elif not eligible(fm) or (release and fm.get('isDemo') is True):
+                continue
+            cs = slug_field(fm, md)
+            order = fm.get('order')
+            if type(order) is not int or order <= 0:
+                fail(md, 'order', '必須為正整數，不接受布林、浮點或字串')
+            if cs in slugs:
+                fail(md, 'slug', f'重複章節 slug {cs}')
+            if order in orders:
+                fail(md, 'order', f'重複章序 {order}')
+            slugs.add(cs)
+            orders.add(order)
+            number = fm.get('chapterNumber', order)
+            if 'chapterLabel' in fm and 'chapterNumber' not in fm: number = None
+            if number is not None:
+                if type(number) is not int or number <= 0 or number in numbers: fail(md, 'chapterNumber', '章號必須為不重複的正整數')
+                numbers.add(number)
+            sections = text_field(fm, 'sectionHeadings', md, '').split('|') if fm.get('sectionHeadings') else []
+            if sections and sections != ['一','二','三','四','五','六']: fail(md, 'sectionHeadings', '只支援明確指定的原文六節')
+            timestamp = text_field(fm, 'updatedTimestamp', md, date_field(fm, md) + 'T00:00:00Z')
+            try:
+                parsed_timestamp = dt.datetime.fromisoformat(timestamp.replace('Z','+00:00'))
+                if parsed_timestamp.tzinfo is None: raise ValueError()
+            except ValueError: fail(md, 'updatedTimestamp', '日期時間格式錯誤')
+            chapters.append(dict(slug=cs, order=order, chapterNumber=number, chapterLabel=text_field(fm,'chapterLabel',md, f'第 {number} 章'), title=text_field(fm, 'title', md),
+                                 volume=text_field(fm, 'volume', md, ''), summary=text_field(fm, 'summary', md, ''), updatedAt=date_field(fm, md), updatedTimestamp=timestamp,
+                                 _body=body, privatePreview=is_private, sectionHeadings=sections, sourceUrl=text_field(fm,'sourceUrl',md,''), charCount=len(re.sub(r'\s', '', body)),
+                                 isDemo=book['isDemo'] or fm.get('isDemo') is True, ageRestricted=bool_field(fm, 'ageRestricted', md) or book['ageRestricted']))
+            if not is_private: public_count+=1
+        if not chapters:
+            continue
+        chapters.sort(key=lambda ch: ch['order'])
+        books.append(summarize_book(book, chapters))
+    if remaining: raise ValueError('私人內容指向未知或未公開的作品：'+', '.join(sorted(remaining)))
+    linkmap = {ch['sourceUrl']: url(book, ch) for book in books for ch in book['chapters'] if ch['sourceUrl']}
+    for book in books:
+        for ch in book['chapters']:
+            ch['bodyHtml'] = md_to_html(ch.pop('_body'), ch['title'], ch['sectionHeadings'], linkmap)
+    return projection(dict(site=site, books=books))
+
+
+def url(book=None, chapter=None):
+    return '/' if book is None else '/books/' + book['slug'] + '/' + (chapter['slug'] + '/' if chapter else '')
+
+
+def a(href, label, cls='', extra=''):
+    return f'<a class="{cls}" href="{href}" {extra}>{label}</a>'
+
+
+def plate(book):
+    if book.get('coverImage'):
+        return f'<div class="bookplate bookplate--image cover-art--{book["slug"]}" role="img" aria-label="{esc(book["coverAlt"])}"></div>'
+    return f'<div class="bookplate bookplate--{book["coverTone"]}" aria-hidden="true"><span class="bookplate__emblem">{esc(book["coverEmblem"])}</span><span class="bookplate__tag">{esc(book["status"])}</span></div>'
+
+
+def actions(book, featured=False):
+    return '<div class="action-row">' + a(url(book, book['firstChapter']) + '?start=1', '從頭閱讀', 'btn btn--primary') + a(url(book, book['latestChapter']), ('直達' if featured else '') + '最新一' + esc(book['chapterUnit']), 'btn btn--quiet') + a(url(book), '繼續閱讀', 'btn btn--quiet continue-reading', 'hidden data-book="'+esc(book['slug'])+'" data-chapters="'+esc(json.dumps([ch['slug'] for ch in book['chapters']]))+'"') + a(url(book), '查看目錄 →', 'btn btn--link') + '</div>'
+
+
+def discussion_section(book):
+    links = book.get('discussionLinks', {})
+    if not links:
+        return ''
+    anchors = ''.join(a(esc(links[key]), '到 ' + label + ' 留言', 'discussion-link', 'target="_blank" rel="noopener noreferrer"')
+                      for key, label in DISCUSSION_PLATFORMS.items() if key in links)
+    return '<section class="discussion-section" aria-label="本作品讀後交流"><h2 class="section-title">讀後交流</h2><div class="discussion-links">' + anchors + '</div></section>'
+
+
+def age_entry(toc=False):
+    label = '部分章節限 18 歲以上閱讀' if toc else '18+ 作品或章節'
+    action = '確認年齡' if toc else '確認年齡後顯示'
+    return '<p class="age-context js-only"><span>' + label + '</span> <button type="button" class="text-action" data-action="show-age">' + action + '</button></p>'
+
+
+def restricted_shelf_teaser(teaser):
+    # This record intentionally has no chapter, summary, timestamp, status or bio.
+    title=esc(teaser['title'])
+    cover=(f'<div class="bookplate bookplate--image cover-art--{esc(teaser["slug"])}" role="img" aria-label="《{title}》封面"></div>' if teaser.get('coverImage') else '<div class="bookplate bookplate--indigo" aria-hidden="true"><span class="bookplate__emblem">18+</span></div>')
+    return '<article class="catalog-item restricted-book-teaser"><div class="catalog-item__top">'+a(url(teaser),cover,'restricted-cover-link')+'<div class="book-info"><div class="kicker">18+</div><h3 class="book-title">'+a(url(teaser),title)+'</h3><div class="book-byline">署名：'+esc(teaser['penName'])+'</div><div class="action-row">'+a(url(teaser),'確認年齡後閱讀','btn btn--quiet')+'</div></div></div></article>'
+
+
+def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=False):
+    site, books = data['site'], data['books']
+    mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + (f'<p class="masthead-demo">{esc(site["demoNotice"])}</p>' if site['demoNotice'] else '') + '</section>'
+    if not books and not restricted_teasers:
+        return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">尚未有已確認上架的作品。</p>'
+    hero = '<h1 class="hero-title">作品書架</h1>' if not books else ''
+    if books:
+        featured = books[0]
+        hero = f'''<section class="featured-hero" aria-labelledby="featured-heading"><div class="featured-hero__top-mobile">{plate(featured)}<div class="featured-hero__content"><div class="kicker">主打作品 · {esc(featured['status'])} · {esc(featured['demoLabel'])}</div><h1 id="featured-heading" class="hero-title">{a(url(featured), esc(featured['title']))}</h1><div class="hero-byline">署名：{esc(featured['author']['penName'])} ・ 收錄 {featured['chapterCount']} {esc(featured['chapterUnit'])}</div><p class="hero-synopsis">{esc(featured['synopsis'])}</p><div class="hero-meta">最近更新：{featured['updatedAt']} ・ {esc(featured['latestChapter']['title'])}</div>{actions(featured, True)}</div></div></section>'''
+    rows = []
+    for book in books[1:] + books[:1]:
+        rows.append(f'''<article class="catalog-item"><div class="catalog-item__top">{plate(book)}<div class="book-info"><div class="kicker">{esc(book['status'])} · {esc(book['category'])} · 共 {book['chapterCount']} {esc(book['chapterUnit'])}</div><h3 class="book-title">{a(url(book), esc(book['title']))}</h3><div class="book-byline">署名：{esc(book['author']['penName'])}</div><p class="book-synopsis">{esc(book['synopsis'])}</p><div class="book-latest-note">最近更新：{book['updatedAt']} ・ {esc(book['latestChapter']['title'])}</div>{actions(book)}</div></div></article>''')
+    rows.extend(restricted_shelf_teaser(teaser) for teaser in restricted_teasers)
+    updates = []
+    for update in data['recentUpdates']:
+        b, ch = update['book'], update['chapter']
+        updates.append('<li class="update-item">' + a(url(b, ch), f'<div class="update-row-top"><span class="update-book">《{esc(b["title"])}》・{esc(b["author"]["penName"])}</span><span class="update-date">{ch["updatedAt"]}</span></div><span class="update-chapter">{esc(ch["title"])}</span>', 'update-link') + '</li>')
+    return mast + hero + f'''<div class="editorial-grid"><section aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}</section><aside class="editorial-sidebar" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">追更直達</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside></div>'''
+
+
+def book_view(book, concealed=False):
+    controls = ''
+    if book['chapterCount'] > 1:
+        pills = '<button class="pill-btn" type="button" data-volume-filter="ALL" aria-pressed="true">全部</button>'
+        for v in book['volumes']:
+            pills += f'<button class="pill-btn" type="button" data-volume-filter="{esc(v["name"])}" aria-pressed="false">{esc(v["name"] or "未分卷")} ({v["start"]}–{v["end"]})</button>'
+        options = '<option value="">選擇章號…</option>' + ''.join(f'<option value="{url(book, ch)}">{esc(ch["chapterLabel"])}</option>' for ch in book['chapters'])
+        controls = f'''<div class="toc-controls" aria-label="長篇目錄快速導覽"><div class="volume-pills" role="group" aria-label="按卷別篩選">{pills}</div><div class="toc-jump-row"><input id="toc-search" class="toc-input" type="search" placeholder="章號或標題關鍵字" aria-label="輸入章號或標題關鍵字"><button id="toc-jump-btn" type="button" class="btn btn--primary">直達</button></div><div class="toc-secondary-row"><select id="toc-select" class="toc-select" aria-label="快速跳轉至指定章節">{options}</select><button id="toc-sort-btn" type="button" class="btn btn--quiet" aria-pressed="false">正序</button></div></div><p id="toc-status" class="toc-status" role="status"></p>'''
+    rows = ''.join(f'''<li class="chapter-item" data-volume="{esc(ch['volume'])}" data-book="{esc(book['slug'])}" data-chapter="{esc(ch['slug'])}" data-order="{ch['chapterNumber'] or ''}" data-title="{esc(ch['title'])}">{a(url(book, ch), f'<span class="chapter-link__main"><span class="chapter-num">{esc(str(ch["chapterNumber"]).zfill(2) if ch["chapterNumber"] else ch["chapterLabel"])}</span><span class="chapter-title">{esc(ch["title"])}</span></span><span class="chapter-date">{ch["updatedAt"]}</span>{private_preview_tag(ch)}<span class="read-badge" hidden>已讀</span><span class="last-read-badge" hidden>上次讀到</span>', 'chapter-link')}</li>''' for ch in book['chapters'])
+    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><div class="kicker">{esc(book['status'])} · {esc(book['demoLabel'])}</div><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><p class="book-synopsis">{esc(book['synopsis'])}</p>{actions(book, True)}{('<p class="author-card">' + esc(book['author']['bio']) + '</p>') if book['author']['bio'] else ''}{discussion_section(book)}{offline_controls(book)}</aside><section aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">分卷與章節目錄</h2><span class="section-meta">共 {book['chapterCount']} {esc(book['chapterUnit'])}</span></div>{age_entry(True) if concealed else ''}<p class="last-read-note" data-book="{esc(book['slug'])}" hidden></p>{controls}{''.join(section_nav(book,ch) for ch in book['chapters'])}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{rows}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>'''
+
+
+def section_nav(book, chapter):
+    if not chapter['sectionHeadings']: return ''
+    links = ''.join(a(url(book, chapter) + '#section-' + str(i), label) for i,label in enumerate(chapter['sectionHeadings'],1))
+    return '<nav class="section-nav" aria-label="全文六節導覽"><span>跳至</span>' + links + '</nav>'
+
+
+def offline_controls(book):
+    return '<section class="offline-controls" data-offline-book="'+esc(book['slug'])+'"><button type="button" class="btn btn--quiet" data-action="offline-save">儲存整本供離線閱讀</button><p class="offline-status" role="status">離線功能準備中。</p></section>'
+
+
+def speech_controls():
+    return '<div class="reading-tools"><button type="button" class="btn btn--quiet" data-action="speech-open" aria-expanded="false">朗讀</button></div><section class="speech-controls" aria-label="本章朗讀設定" hidden><div class="speech-row"><button type="button" class="btn btn--quiet" data-speech="play">朗讀本章</button><button type="button" class="btn btn--quiet" data-speech="pause">暫停</button><button type="button" class="btn btn--quiet" data-speech="stop">停止</button><button type="button" class="text-action" data-action="speech-close">關閉朗讀</button></div><div class="speech-row"><label>聲音 <select data-speech="voice" aria-label="本機中文聲音"></select></label><label>速度 <select data-speech="rate" aria-label="朗讀速度"><option value="0.75">0.75 倍</option><option value="1" selected>1 倍</option><option value="1.25">1.25 倍</option><option value="1.5">1.5 倍</option><option value="1.75">1.75 倍</option><option value="2">2 倍</option><option value="3">3 倍</option></select></label><button type="button" class="text-action" data-speech="retry">重新檢查聲音</button></div><p data-speech="status" role="status"></p></section>'
+
+
+def article_summary(chapter):
+    summary=chapter.get('summary','')
+    if not summary.strip(): return ''
+    return '<section class="article-summary" aria-labelledby="article-summary-heading"><h2 id="article-summary-heading">文章簡介</h2><p>'+esc(summary)+'</p></section>'
+
+
+def private_preview_tag(chapter):
+    return '<span class="private-preview-tag">未公開・私人預覽</span>' if chapter.get('privatePreview') else ''
+
+
+def next_chapter_callout(book, chapter, ordinary=False):
+    if chapter is None: return ''
+    if ordinary and chapter['ageRestricted']:
+        label='下一章（18+）'
+    else:
+        number=chapter['chapterNumber']
+        label='第 '+str(number)+' 章' if number is not None else chapter['chapterLabel']
+        title=chapter['title']
+        # Strip only the exact authored chapter label followed by whitespace.
+        prefix=chapter['chapterLabel']
+        labelled=re.fullmatch(re.escape(prefix)+r'\s+(.+)',title) if prefix else None
+        if labelled: title=labelled[1]
+        if number is not None:
+            pattern=r'^《'+re.escape(book['title'])+r'》(?:(?:第[一二三四五六七八九十百0-9]+部|序幕)\s*)?第0*'+str(number)+r'章\s+(.+)$'
+            match=re.fullmatch(pattern,title)
+            if match: title=match[1]
+        label='下一章：'+label+'〈'+title+'〉'
+    return '<p class="next-chapter-callout">'+a(url(book,chapter),esc(label))+'</p>'
+
+
+def chapter_view(book, index, ordinary=False):
+    ch = book['chapters'][index]
+    prev = a(url(book, book['chapters'][index - 1]), '← 上一章（18+）' if ordinary and book['chapters'][index - 1]['ageRestricted'] else '← 上一章', 'btn btn--quiet') if index else '<span class="chapter-nav__disabled">已是首章</span>'
+    next_chapter = book['chapters'][index + 1] if index + 1 < book['chapterCount'] else None
+    nxt = a(url(book, book['chapters'][index + 1]), '下一章（18+）→' if ordinary and book['chapters'][index + 1]['ageRestricted'] else '下一章 →', 'btn btn--primary') if index + 1 < book['chapterCount'] else '<span class="chapter-nav__disabled">已是最新一章</span>'
+    demo = '（示範佔位）' if ch['isDemo'] else ''
+    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / {a(url(book), '《' + esc(book['title']) + '》')} / <span aria-current="page">{esc(ch['chapterLabel'])}</span></nav><article class="reader-article" data-book="{esc(book['slug'])}" data-chapter="{esc(ch['slug'])}"><header class="reader-header-meta">{a(url(book), '《' + esc(book['title']) + '》・' + esc(ch['volume']), 'reader-book-label')}<h1 class="reader-chapter-title">{esc(ch['title'])}</h1><div class="reader-chapter-info"><span>署名：{esc(book['author']['penName'])}</span><span>{'私人收錄' if ch.get('privatePreview') else '更新'}：{ch['updatedAt']}</span>{private_preview_tag(ch)}<span>約 {ch['charCount']} 字{demo}</span></div></header>{article_summary(ch)}{speech_controls()}{section_nav(book,ch)}<div class="reader-body">{ch['bodyHtml']}</div></article>{next_chapter_callout(book,next_chapter,ordinary)}<hr class="reader-divider"><nav class="chapter-nav" aria-label="章節翻頁導覽">{prev}{a(url(book), '目錄', 'btn btn--quiet')}{nxt}</nav><div class="reading-state"><button type="button" class="btn btn--quiet" data-action="toggle-read">標為已讀</button><span class="reading-state-status" role="status"></span></div><div class="share-row"><button class="tool-btn" type="button" data-action="copy-link">複製本章固定連結</button></div>{discussion_section(book)}'''
+
+
+def age_gate():
+    return '<section class="age-gate" aria-labelledby="age-heading"><p class="kicker">18+ 閱讀設定</p><h1 id="age-heading" tabindex="-1">請先確認年齡</h1><p>這部分內容僅供年滿 18 歲的讀者閱讀。</p><div class="age-gate__actions"><button type="button" class="btn btn--primary js-only" data-action="confirm-age">我已年滿 18 歲</button>' + a('/', '未滿 18 歲或離開', 'btn btn--quiet', 'data-action="decline-age"') + '</div><noscript><p>18+ 內容目前隱藏；啟用 JavaScript 後才可確認年齡。一般作品仍可閱讀。</p></noscript></section>'
+
+
+def make_pages(data):
+    site = data['site']
+    ordinary = projection(data, True)
+    safe_books = {b['slug']: b for b in ordinary['books']}
+    gate = dict(title='18+ 年齡確認', mode='home', header=a('/', '<span class="brand-title">← 書架</span>', 'brand-link'), body=age_gate())
+    full = {'/': dict(title=site['title'] + ' — ' + site['subtitle'], mode='home', header=a('/', f'<span class="brand-title">{esc(site["title"])}</span><span class="brand-sub">{esc(site["subtitle"])}</span>', 'brand-link'), body=home(data))}
+    # Only explicitly allowed discovery metadata reaches the ordinary shelf.
+    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName'],coverImage=b.get('coverImage','')) for b in data['books'] if b['slug'] not in safe_books]
+    mixed_restriction=any(b['slug'] in safe_books and len(safe_books[b['slug']]['chapters'])<len(b['chapters']) for b in data['books'])
+    safe = {'/': dict(full['/'], body=home(ordinary, True, teasers, mixed_restriction))}
+    for b in data['books']:
+        full[url(b)] = dict(title=b['title'] + ' — ' + site['title'], mode='book', header=a('/', '<span class="brand-title">← 書架</span><span class="brand-sub">' + esc(b['title']) + '</span>', 'brand-link'), body=book_view(b))
+        visible = safe_books.get(b['slug'])
+        safe[url(b)] = dict(full[url(b)], body=book_view(visible, len(visible['chapters']) < len(b['chapters']))) if visible else dict(gate)
+        for index, ch in enumerate(b['chapters']):
+            route = url(b, ch)
+            full[route] = dict(title=ch['title'] + ' — ' + b['title'], mode='reading', header=a(url(b), '<span class="brand-title">← 目錄</span><span class="brand-sub">' + esc(b['title']) + '</span>', 'brand-link'), body=chapter_view(b, index))
+            safe[route] = dict(gate) if ch['ageRestricted'] else dict(full[route], body=chapter_view(b, index, True))
+    pages = {}
+    for route, frame in full.items():
+        pages[route] = dict(default=safe[route], unlocked=frame, **({'prompt':gate} if data['hasRestricted'] else {}), hasRestricted=data['hasRestricted'])
+    return pages
+
+
+PREFS = '''<script>(function(){try{['theme','font'].forEach(function(k){var v=localStorage.getItem('paper_shelf_'+k+'_v1');if((k==='theme'?['light','dark']:['normal','large','xlarge']).indexOf(v)>=0)document.documentElement.setAttribute(k==='theme'?'data-theme':'data-font-size',v);});}catch(e){}})();</script>'''
+TOOLS = '<button class="tool-btn" type="button" data-action="preferences-open" aria-expanded="false" aria-controls="reading-preferences" id="preferences-toggle">閱讀設定</button><button class="tool-btn" type="button" data-action="toggle-theme" aria-pressed="false">夜間</button>'
+
+
+def shell(page, site, css, js, single=False, has_restricted=False, preference_source=""):
+    cls = 'container' + (' container--' + page['mode'] if page['mode'] in ('book', 'reading') else '')
+    pwa = '' if single else '<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" sizes="180x180" href="/icons/icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="夜行紙頁"><meta name="theme-color" content="#213145">'
+    preference_script = '<script>'+preference_source+'</script>' if single else '<script src="/assets/reader-preferences.js"></script>'
+    panel = '<section id="reading-preferences" class="reading-preferences" aria-labelledby="preferences-heading" hidden tabindex="-1"><div class="container container--reading"><h2 id="preferences-heading">閱讀設定</h2><div class="preferences-grid"><label>字級<select data-pref="size"><option value="18">18 px</option><option value="21">21 px</option><option value="24">24 px</option><option value="28">28 px</option></select></label><label>字體<select data-pref="face"><option value="serif">宋／明體</option><option value="sans">黑體</option></select></label><label>行距<select data-pref="leading"><option value="1.7">緊湊</option><option value="1.98">標準</option><option value="2.2">寬鬆</option></select></label><label>外觀<select data-pref="theme"><option value="system">跟隨系統</option><option value="light">日間</option><option value="dark">夜間</option></select></label></div><p class="preferences-status" role="status">關閉設定後返回原閱讀位置。</p><div class="preferences-actions"><button type="button" class="btn btn--quiet" data-action="preferences-reset">還原預設</button><button type="button" class="btn btn--primary" data-action="preferences-close">關閉設定</button></div></div></section>'
+    return f'''<!doctype html><html lang="zh-Hant" data-theme="light" data-font-size="normal"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>{esc(page['title'])}</title>{pwa}{preference_script}{css}</head><body><div id="reading-progress" class="reading-progress" aria-hidden="true"></div><header class="site-header"><div id="header-inner" class="{cls} site-header__inner"><div id="header-left">{page['header']}</div><div class="header-actions">{TOOLS}</div></div></header>{panel}<main class="site-main"><div id="main-inner" class="{cls}">{page['body']}</div></main><footer class="site-footer"><div id="footer-inner" class="{cls}"><div>{esc(site['title'])} ・ {'私人設計預覽' if site['preview'] else '作品閱讀站'}</div><div>各作品署名獨立維護。</div>{'<button type="button" class="text-action js-only age-revoke" data-action="hide-age" hidden>隱藏 18+ 內容</button>' if has_restricted else ''}</div></footer><div id="app-toast" class="toast" role="status" aria-live="polite"></div>{js}</body></html>'''
+
+
+def convert_links(fragment, route, single=False):
+    def replace(match):
+        target = html.unescape(match[2])
+        if target.startswith(('/assets/','/icons/')) or target == '/manifest.webmanifest':
+            value = posixpath.relpath(target.lstrip('/'), route.lstrip('/') or '.')
+        elif single:
+            value = '#' + target
+        else:
+            parts = urlsplit(target)
+            value = posixpath.relpath(parts.path.lstrip('/') + 'index.html', route.lstrip('/') or '.') + ('?' + parts.query if parts.query else '') + ('#' + parts.fragment if parts.fragment else '')
+        return match[1] + esc(value) + match[3]
+    return re.sub(r'((?:href|value|src)=")(/[^"<>]*)(")', replace, fragment)
+
+
+def add_service_worker(outputs, data, root, release):
+    template=(root/'src/service-worker.js').read_text(encoding='utf-8')
+    digests={name:hashlib.sha256(value if isinstance(value,bytes) else value.encode('utf-8')).hexdigest() for name,value in outputs.items() if not name.startswith('.')}
+    books={book['slug']:['books/'+book['slug']+'/index.html']+['books/'+book['slug']+'/'+ch['slug']+'/index.html' for ch in book['chapters']]+(['assets/covers/'+book['coverImage']] if book.get('coverImage') else []) for book in data['books']}
+    core=['index.html','offline.html','manifest.webmanifest']+[name for name in digests if name.startswith(('assets/','icons/')) and not name.startswith('assets/covers/')]
+    config={'mode':'release' if release else 'preview','digests':digests,'books':books,'core':core}
+    revision=hashlib.sha256((template+json.dumps(config,sort_keys=True)).encode('utf-8')).hexdigest()[:20]
+    config['revision']=revision
+    outputs['sw.js']=template.replace('__NIGHT_PAGES_CONFIG__',json.dumps(config,ensure_ascii=False))
+
+
+def build(root=ROOT, release=False, single_file=None, private_content=None):
+    if release and private_content is not None:
+        raise ValueError('--release 不接受私人內容；請分開建置公開輸出')
+    root = Path(root).resolve()
+    data = load_site_data(root, release, private_content)
+    pages = make_pages(data)
+    css = (root / 'src/assets/style.css').read_text(encoding='utf-8')
+    app = (root / 'src/assets/app.js').read_text(encoding='utf-8')
+    covers = {b['coverImage']:(root/'src/covers'/b['coverImage']).read_bytes() for b in data['books'] if b.get('coverImage')}
+    cover_css = ''.join('.cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b.get('coverImage'))
+    css += '\n' + cover_css
+    single_css = css
+    for name, image in covers.items():
+        single_css = single_css.replace('covers/'+name, 'data:'+('image/png' if name.endswith('.png') else 'image/jpeg')+';base64,'+base64.b64encode(image).decode('ascii'))
+    outputs = {'.nojekyll': '', 'assets/style.css': css, 'assets/app.js': app}
+    outputs.update({'assets/covers/'+name:image for name,image in covers.items()})
+    def converted_record(record, route, single=False):
+        result = {key: {**record[key], 'header': convert_links(record[key]['header'], route, single), 'body': convert_links(record[key]['body'], route, single)} for key in ('default', 'unlocked', 'prompt') if key in record}
+        result['hasRestricted'] = record['hasRestricted']
+        return result
+    def json_script(identifier, value):
+        payload = json.dumps(value, ensure_ascii=False).replace('<', '\\u003c')
+        return '<script id="' + identifier + '" type="application/json">' + payload + '</script>'
+    for route, record in pages.items():
+        rel = posixpath.relpath('assets/', route.lstrip('/') or '.') + '/'
+        converted = converted_record(record, route)
+        scripts = json_script('paper-page', converted) + ''.join(f'<script src="{rel}{module}" defer></script>' for module in ('reader-speech.js','reading-state.js','offline-client.js','app.js'))
+        outputs[route.lstrip('/') + 'index.html'] = shell(converted['default'], data['site'], f'<link rel="stylesheet" href="{rel}style.css">', scripts, has_restricted=data['hasRestricted'])
+        outputs[route.lstrip('/') + 'index.html'] = convert_links(outputs[route.lstrip('/') + 'index.html'], route)
+    outputs.update({f'assets/{name}':(root/'src/assets'/name).read_text(encoding='utf-8') for name in ('reader-speech.js','reader-preferences.js','reading-state.js','offline-client.js')})
+    outputs.update({f'icons/icon-{n}.png':(root/f'src/icons/icon-{n}.png').read_bytes() for n in (180,192,512)})
+    outputs['manifest.webmanifest'] = json.dumps({'id':'./','name':'夜行紙頁','short_name':'夜行紙頁','lang':'zh-Hant','start_url':'./index.html','scope':'./','display':'standalone','background_color':'#FAF9F6','theme_color':'#213145','icons':[{'src':f'icons/icon-{n}.png','sizes':f'{n}x{n}','type':'image/png','purpose':'any'} for n in (192,512)]},ensure_ascii=False)
+    outputs['offline.html'] = '<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><base href="__APP_BASE__"><meta name="viewport" content="width=device-width,initial-scale=1"><title>尚未儲存此頁 — 夜行紙頁</title><link rel="stylesheet" href="assets/style.css"></head><body><main class="container"><h1>這一頁尚未儲存供離線閱讀</h1><p>連線後開啟作品，或先儲存整本作品。</p><a class="btn" href="index.html">返回書架</a></main></body></html>'
+    add_service_worker(outputs, data, root, release)
+    outputs['.literary-build'] = 'Generated output only.\n'
+    converted = {route: converted_record(record, route, True) for route, record in pages.items()}
+    single_html = shell(converted['/']['default'], data['site'], '<style>' + single_css + '.offline-controls{display:none!important}</style>', json_script('preview-pages', converted) + ''.join('<script>'+(root/'src/assets'/module).read_text(encoding='utf-8')+'</script>' for module in ('reader-speech.js','reading-state.js')) + '<script>' + app + '</script>', True, has_restricted=data['hasRestricted'], preference_source=(root/'src/assets/reader-preferences.js').read_text(encoding='utf-8'))
+    standard_preview = root / ('preview-release.html' if release else 'preview.html')
+    preview_paths = [standard_preview]
+    if single_file:
+        custom_preview = Path(single_file)
+        if not custom_preview.is_absolute():
+            custom_preview = root / custom_preview
+        if custom_preview.resolve() != standard_preview.resolve():
+            preview_paths.append(custom_preview)
+    for single_path in preview_paths:
+        if single_path.suffix.lower() != '.html' or any(within(single_path, root / folder) for folder in ('content', 'data', 'src', 'dist', 'dist-release')):
+            raise ValueError('單檔預覽須為輸出目錄以外的 HTML 檔，不能放入原稿／設定／程式目錄')
+    destination = root / ('dist-release' if release else 'dist')
+    with tempfile.TemporaryDirectory(prefix='.build-', dir=root) as temporary:
+        stage = Path(temporary) / 'output'
+        stage.mkdir()
+        for name, text in outputs.items():
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text if isinstance(text, bytes) else text.encode('utf-8'))
+        # Fixed generator directories only; all validation/rendering finished first.
+        if destination.exists():
+            if destination.is_symlink() or destination.resolve().parent != root:
+                raise ValueError('拒絕替換非本專案的輸出目錄')
+            def writable_remove(function, path, _error):
+                os.chmod(path, stat.S_IWRITE)
+                function(path)
+            shutil.rmtree(destination, onerror=writable_remove)
+        shutil.move(str(stage), destination)
+    for single_path in preview_paths:
+        single_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = single_path.with_suffix('.html.tmp')
+        temporary.write_bytes(single_html.encode('utf-8'))
+        os.replace(temporary, single_path)
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description='零外部套件小說靜態建置')
+    parser.add_argument('--release', action='store_true', help='正式輸出至 dist-release，排除全部示範；作品須 isDemo: false')
+    parser.add_argument('--private-content', default=None, help='明確加入站外私人章節到本機 dist／單檔；不可與 --release 同用')
+    parser.add_argument('--single-file', default='', help='額外匯出指定 HTML；標準 preview.html／preview-release.html 每次一律同步')
+    args = parser.parse_args()
+    try:
+        data = build(release=args.release, single_file=args.single_file or None, private_content=args.private_content)
+    except (ValueError, KeyError, OSError, json.JSONDecodeError) as error:
+        parser.exit(1, f'建置失敗：{error}\n')
+    print(f'完成 {"dist-release" if args.release else "dist"}：{len(data["books"])} 部作品、{sum(b["chapterCount"] for b in data["books"])} 章。')
+    if args.private_content is not None: print('此 dist／單檔包含未公開私人章節，只供本機預覽。')
+    print(f'完成標準單檔預覽：{"preview-release.html" if args.release else "preview.html"}')
+    if args.single_file:
+        print(f'完成指定匯出：{args.single_file}')
+
+
+if __name__ == '__main__':
+    main()

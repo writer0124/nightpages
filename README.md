@@ -1,1 +1,53 @@
-# nightpages
+# 夜行紙頁
+
+老王與方傑的作品閱讀站。Python標準函式庫建置、無外部套件；原碼可用於GitHub Pages專案網址，未設定自訂域名。
+
+目前七書195篇：習慣離開60、不必變成另一個人26、一生之遙3、各自回家1、有誰共鳴・續90、其18+分支10、有誰共鳴・再續目前1–5章。六書185篇可直接閱讀；18+分支封面／書名可見，目錄／警示／正文需同分頁年齡確認。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
+
+## 你自行上傳與發布
+
+本包只是準備好的原碼。尚未對 `writer0124/nightpages` 做任何commit、push、設定變更或部署。不要把ZIP本身當成網站內容上傳，也不要再包一層資料夾。
+
+### 建議：GitHub Desktop
+
+1. 先解壓ZIP。用GitHub Desktop登入你自己的帳戶，Clone現有的 `writer0124/nightpages`，選擇main分支。
+2. 把解壓後的**內容**複製到clone根目錄，包含 `.github`、`.gitignore`、`.gitattributes`；覆蓋原README。確認根目錄直接有build.py、src、content、data，工作流程位置精確為 `.github/workflows/pages.yml`。
+3. 自行檢查變更、Commit及Push。這些步驟由你操作，本包不會自行上傳。
+
+### 也可用GitHub網頁上傳
+
+[官方限制](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository)：網頁每次最多100個檔案，每個檔案小於25MiB；本包每檔均符合大小限制。
+
+- 先在repo根目錄上傳build.py、serve.py、README、兩個.git檔，以及src、data、tools資料夾，保留原有結構。不要一次上傳整個content（超過100檔）。
+- 在GitHub以Add file → Create new file建立 `content/published/.keep` 並提交，以建立路徑；進入 `content/published/` 後，每次上傳一個**完整具名書籍資料夾**（最大91檔），例如who-resonates-sequel；共七個資料夾。完成後可刪除.keep。每次都確認沒有把章檔直接散放在published根目錄。
+- 瀏覽器可能漏掉隱藏的.github；確認repo中確實有 `.github/workflows/pages.yml`。若漏掉，用Add file → Create new file輸入此完整路徑，把解壓包內同名YAML內容貼上並提交。兩個.git檔也要保留，避免稿件CRLF被Git改動。
+
+### 只在你明確執行時發布
+
+1. Repo的Settings → Pages → Build and deployment → Source，選 **GitHub Actions**。
+2. Actions → **Publish 夜行紙頁 (manual)** → Run workflow，選main，再按Run workflow。
+3. 等build、deploy都綠燈後開啟該次工作流程提供的網址。預期專案網址為 `https://writer0124.github.io/nightpages/`，這不是已上線的聲明。
+
+工作流程只有workflow_dispatch手動觸發，沒有push、PR或排程自動發布。即使日後上傳新章，也須再由你手動Run workflow才更新網站。[GitHub Pages官方工作流程說明](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
+
+## 本機試跑及維護
+
+Python 3.10以上；CI使用3.12。
+
+```sh
+python build.py --release
+python tools/verify_release.py
+python serve.py --release --base-path nightpages
+```
+
+本機開啟 `http://127.0.0.1:8766/nightpages/`，或根路徑 `/`。server只綁127.0.0.1、只提供生成頁面；不提供原碼／作者設定。Ctrl+C停止。多頁dist-release是正式網址來源；額外產生的preview-release.html供單檔比較，不會上傳Pages artifact。
+
+公開原碼只含本站目前已確認195篇、七封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
+
+新增章節：在 `content/published/<書籍slug>/` 加一個Markdown，沿用現有front matter格式，明確填固定slug、正整數order／chapterNumber、原title、updatedAt、published:true、isDemo:false及ageRestricted。摘要summary可選。slug不跟隨改題變更，重複slug／章號／排序會報錯；重建自動更新目錄、最近更新及前後章。未發表或不擬公開的稿件不要放入這個公共repo，.gitignore不是保護。
+
+書籍由book.json維護，作者獨立由data/authors.json管理。目前有誰共鳴・再續只收錄前5章，新增之前仍需逐章確認公開範圍。不要直接放入完整來源檔。`.gitattributes`保留章節原bytes（包括CRLF），程式與工作流程則使用LF。
+
+閱讀設定、日夜模式、段落書籤／上次讀到／已讀存於讀者瀏覽器；選用朗讀需本機中文聲音且不自動播放。多頁PWA可由讀者明確儲存整本供離線閱讀，快取可能被系統回收；單檔不註冊PWA。社交討論貼文網址可逐書填discussionLinks，沒有網址便不顯示，不代發貼文。
+
+驗證器依目前eligible內容自動計算路由及資源，未來加章不用手改頁數常數。它檢查release、年齡gate、封面bytes、全部內部連結／章節錨點、manifest／SW、根路徑及/nightpages/實際HTTP與MIME，不依賴私人來源或外部Python套件。
