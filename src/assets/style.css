@@ -1101,8 +1101,11 @@ html[data-js="true"] .js-only:not([hidden]) { display: inline-flex !important; }
 .text-action:focus-visible, .discussion-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .age-revoke { margin-top: .75rem; }
 .discussion-section { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
+.discussion-invitation { margin-top: .65rem; color: var(--ink-secondary); line-height: 1.75; }
 .discussion-links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: .65rem; }
-.discussion-link { display: inline-block; padding: .45rem 0; color: var(--accent); text-decoration: underline; text-underline-offset: .22em; overflow-wrap: anywhere; }
+.discussion-link { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; min-width: 44px; padding: .45rem 0; color: var(--accent); text-decoration: underline; text-underline-offset: .22em; overflow-wrap: anywhere; }
+.discussion-link:hover { color: var(--ink); }
+.discussion-icon { width: 1.25rem; height: 1.25rem; flex: 0 0 1.25rem; fill: currentColor; }
 
 /* Local book covers and source section navigation. */
 .bookplate--image { background-color: transparent; background-size: contain; background-repeat: no-repeat; background-position: center; aspect-ratio: 2 / 3; height: auto !important; min-height: 0; box-shadow: none; border-radius: 6px; }
