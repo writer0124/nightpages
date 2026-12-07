@@ -30,6 +30,16 @@
 
 工作流程只有workflow_dispatch手動觸發，沒有push、PR或排程自動發布。即使日後上傳新章，也須再由你手動Run workflow才更新網站。[GitHub Pages官方工作流程說明](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
 
+## 私人造訪統計
+
+正式網站 `https://writer0124.github.io/nightpages/` 使用 GoatCounter。登入 <https://nightpages.goatcounter.com/> 查看流量、熱門作品／章節和來源網域；報表保持私人、逐筆瀏覽紀錄保持關閉，網站不顯示公開計數器。首次發布前在 GoatCounter 設定核對報表權限。
+
+統計只在 `--release` 多頁輸出的指定 HTTPS 主機及 `/nightpages/` 範圍執行。只傳固定頁面路徑、頁面標題及外部來源網域；不傳網址查詢參數／錨點、完整來源網址、書籤、已讀標記、閱讀位置、正文或點擊事件。18+ 頁面的統計標題保持「18+ 年齡確認」，造訪不代表已確認年齡或讀完。瀏覽器／系統資訊由一般 HTTP 請求處理，不另送螢幕尺寸或讀者識別碼。[官方計數介面](https://www.goatcounter.com/help/pixel)、[私隱說明](https://www.goatcounter.com/help/privacy)。
+
+本機、單檔預覽及離線提示頁不統計；離線造訪不補送，服務被擋亦不影響閱讀。數據由啟用後開始，依 GoatCounter Sessions 規則合併同工作階段重複到訪同一路徑，不是精確人數或完讀率。[訪次說明](https://www.goatcounter.com/help/sessions)。
+
+停用：將 `build.py` 的 `GOATCOUNTER_ENDPOINT` 設為空字串，重建並手動發布。這只是公開接收統計的網址，無需 API 密鑰。日後換域名／專案路徑，須同步更新 `src/assets/goatcounter.js` 的正式主機及 base 白名單。統計放在更新的共用 app.js，保留章節 HTML bytes，使 PWA 升級時可沿用已下載章節。
+
 ## 本機試跑及維護
 
 Python 3.10以上；CI使用3.12。
