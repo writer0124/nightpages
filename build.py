@@ -216,6 +216,35 @@ def summarize_book(book, chapters):
     return result
 
 
+def follow_links(meta, path):
+    value = meta.get('followLinks', {})
+    if not isinstance(value, dict) or any(key not in DISCUSSION_PLATFORMS for key in value):
+        fail(path, 'followLinks', '必須是 facebook、threads、instagram、x 帳戶網址的物件')
+    result = {}
+    for platform in DISCUSSION_PLATFORMS:
+        if platform not in value: continue
+        link = value[platform]
+        field = 'followLinks.' + platform
+        if not isinstance(link, str) or not link or any(ord(c) <= 32 or ord(c) == 127 for c in link) or '\\' in link:
+            fail(path, field, '必須是完整 HTTPS 帳戶網址')
+        try:
+            parsed = urlsplit(link)
+            valid = (parsed.scheme == 'https' and parsed.hostname in DISCUSSION_HOSTS[platform]
+                     and not parsed.username and not parsed.password and parsed.port in (None, 443) and not parsed.fragment)
+        except ValueError: valid = False
+        if not valid: fail(path, field, '請使用對應平台的 HTTPS 帳戶網址')
+        route = parsed.path
+        if platform == 'facebook':
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            profile = route == '/profile.php' and set(query) == {'id'} and len(query['id']) == 1 and bool(re.fullmatch(r'[0-9]+', query['id'][0]))
+        else:
+            pattern = r'/[A-Za-z0-9_]{1,15}/?' if platform == 'x' else (r'/@[A-Za-z0-9_.]{1,30}/?' if platform == 'threads' else r'/[A-Za-z0-9_.]{1,30}/?')
+            profile = not parsed.query and bool(re.fullmatch(pattern, route))
+        if not profile: fail(path, field, '請填帳戶主頁，不是貼文或含額外參數的網址')
+        result[platform] = link
+    return result
+
+
 def projection(data, ordinary=False):
     books = []
     for book in data['books']:
@@ -265,6 +294,7 @@ def load_site_data(root=ROOT, release=False, private_content=None):
     site = {key: text_field(raw['site'], key, 'data/authors.json') for key in ('title', 'subtitle', 'intro')}
     site['preview'] = not release
     site['demoNotice'] = ''
+    site['followLinks'] = follow_links(raw['site'], 'data/authors.json')
     content = root / 'content/published'
     books, book_slugs = [], set()
     for directory in sorted(content.iterdir()):
@@ -371,8 +401,8 @@ def plate(book):
     return f'<div class="bookplate bookplate--{book["coverTone"]}" aria-hidden="true"><span class="bookplate__emblem">{esc(book["coverEmblem"])}</span><span class="bookplate__tag">{esc(book["status"])}</span></div>'
 
 
-def actions(book, featured=False):
-    return '<div class="action-row">' + a(url(book, book['firstChapter']) + '?start=1', '從頭閱讀', 'btn btn--primary') + a(url(book, book['latestChapter']), ('直達' if featured else '') + '最新一' + esc(book['chapterUnit']), 'btn btn--quiet') + a(url(book), '繼續閱讀', 'btn btn--quiet continue-reading', 'hidden data-book="'+esc(book['slug'])+'" data-chapters="'+esc(json.dumps([ch['slug'] for ch in book['chapters']]))+'"') + a(url(book), '查看目錄 →', 'btn btn--link') + '</div>'
+def actions(book, featured=False, show_toc=True):
+    return '<div class="action-row">' + a(url(book, book['firstChapter']) + '?start=1', '從頭閱讀', 'btn btn--primary') + a(url(book, book['latestChapter']), ('直達' if featured else '') + '最新一' + esc(book['chapterUnit']), 'btn btn--quiet') + a(url(book), '繼續閱讀', 'btn btn--quiet continue-reading', 'hidden data-book="'+esc(book['slug'])+'" data-chapters="'+esc(json.dumps([ch['slug'] for ch in book['chapters']]))+'"') + (a(url(book), '查看目錄 →', 'btn btn--link') if show_toc else '') + '</div>'
 
 
 def discussion_section(book):
@@ -397,24 +427,46 @@ def restricted_shelf_teaser(teaser):
     return '<article class="catalog-item restricted-book-teaser"><div class="catalog-item__top">'+a(url(teaser),cover,'restricted-cover-link')+'<div class="book-info"><div class="kicker">18+</div><h3 class="book-title">'+a(url(teaser),title)+'</h3><div class="book-byline">署名：'+esc(teaser['penName'])+'</div><div class="action-row">'+a(url(teaser),'確認年齡後閱讀','btn btn--quiet')+'</div></div></div></article>'
 
 
+def home_reading_candidate(book, restricted=False):
+    title = esc(book['title'])
+    if restricted:
+        cover = plate(dict(book, coverAlt='《'+book['title']+'》封面')) if book.get('coverImage') else ''
+        byline = esc(book['penName'])
+        detail = '<p class="hero-meta">確認年齡後繼續閱讀。</p>'
+        controls = a(url(book), '確認年齡後閱讀', 'btn btn--primary')
+        chapters = {}
+    else:
+        cover = plate(book)
+        byline = esc(book['author']['penName'])
+        detail = '<p class="hero-synopsis">'+esc(book['synopsis'])+'</p><p class="hero-meta home-last-chapter"></p>'
+        controls = a(url(book), '繼續閱讀', 'btn btn--primary home-resume-link') + a(url(book), '查看目錄 →', 'btn btn--link')
+        chapters = {ch['slug']:ch['title'] for ch in book['chapters']}
+    body = '<div class="featured-hero__top-mobile">'+cover+'<div class="featured-hero__content"><div class="kicker">上次閱讀'+(' · 18+' if restricted else '')+'</div><h1 id="last-read-heading" class="hero-title">'+a(url(book), title)+'</h1><div class="hero-byline">署名：'+byline+'</div>'+detail+'<div class="action-row">'+controls+'</div></div></div>'
+    return '<template class="home-reading-candidate" data-book="'+esc(book['slug'])+'" data-restricted="'+str(restricted).lower()+'" data-chapters="'+esc(json.dumps(chapters,ensure_ascii=False))+'">'+body+'</template>'
+
+
+def follow_section(site):
+    links = site.get('followLinks', {})
+    if not links: return ''
+    anchors = ''.join(a(esc(links[key]), '<svg class="follow-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'+DISCUSSION_ICON_PATHS[key]+'</svg><span>'+label+'</span>', 'follow-link', 'target="_blank" rel="noopener noreferrer"') for key,label in DISCUSSION_PLATFORMS.items() if key in links)
+    return '<section class="follow-section" aria-labelledby="follow-heading"><h2 id="follow-heading" class="section-title">追蹤最新消息</h2><p class="discussion-invitation">想知道作品何時更新？歡迎在以下平台追蹤夜行紙頁。</p><div class="discussion-links">'+anchors+'</div></section>'
+
+
 def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=False):
     site, books = data['site'], data['books']
     mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + (f'<p class="masthead-demo">{esc(site["demoNotice"])}</p>' if site['demoNotice'] else '') + '</section>'
     if not books and not restricted_teasers:
-        return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">尚未有已確認上架的作品。</p>'
-    hero = '<h1 class="hero-title">作品書架</h1>' if not books else ''
-    if books:
-        featured = books[0]
-        hero = f'''<section class="featured-hero" aria-labelledby="featured-heading"><div class="featured-hero__top-mobile">{plate(featured)}<div class="featured-hero__content"><div class="kicker">主打作品 · {esc(featured['status'])} · {esc(featured['demoLabel'])}</div><h1 id="featured-heading" class="hero-title">{a(url(featured), esc(featured['title']))}</h1><div class="hero-byline">署名：{esc(featured['author']['penName'])} ・ 收錄 {featured['chapterCount']} {esc(featured['chapterUnit'])}</div><p class="hero-synopsis">{esc(featured['synopsis'])}</p><div class="hero-meta">最近更新：{featured['updatedAt']} ・ {esc(featured['latestChapter']['title'])}</div>{actions(featured, True)}</div></div></section>'''
+        return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">尚未有已確認上架的作品。</p>' + follow_section(site)
+    hero = '<div class="home-reading"><h1 class="hero-title" data-home-heading>作品書架</h1><section id="last-read-hero" class="featured-hero" aria-labelledby="last-read-heading" hidden></section>' + ''.join(home_reading_candidate(book) for book in books) + ''.join(home_reading_candidate(teaser,True) for teaser in restricted_teasers) + '</div>'
     rows = []
-    for book in books[1:] + books[:1]:
+    for book in books:
         rows.append(f'''<article class="catalog-item"><div class="catalog-item__top">{plate(book)}<div class="book-info"><div class="kicker">{esc(book['status'])} · {esc(book['category'])} · 共 {book['chapterCount']} {esc(book['chapterUnit'])}</div><h3 class="book-title">{a(url(book), esc(book['title']))}</h3><div class="book-byline">署名：{esc(book['author']['penName'])}</div><p class="book-synopsis">{esc(book['synopsis'])}</p><div class="book-latest-note">最近更新：{book['updatedAt']} ・ {esc(book['latestChapter']['title'])}</div>{actions(book)}</div></div></article>''')
     rows.extend(restricted_shelf_teaser(teaser) for teaser in restricted_teasers)
     updates = []
     for update in data['recentUpdates']:
         b, ch = update['book'], update['chapter']
         updates.append('<li class="update-item">' + a(url(b, ch), f'<div class="update-row-top"><span class="update-book">《{esc(b["title"])}》・{esc(b["author"]["penName"])}</span><span class="update-date">{ch["updatedAt"]}</span></div><span class="update-chapter">{esc(ch["title"])}</span>', 'update-link') + '</li>')
-    return mast + hero + f'''<div class="editorial-grid"><section aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}</section><aside class="editorial-sidebar" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">追更直達</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside></div>'''
+    return f'''<div class="home-grid"><aside class="editorial-sidebar home-updates" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">追更直達</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside><div class="home-mast">{mast}</div>{hero}<section class="home-catalog" aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}</section></div>''' + follow_section(site)
 
 
 def book_view(book, concealed=False):
@@ -426,7 +478,7 @@ def book_view(book, concealed=False):
         options = '<option value="">選擇章號…</option>' + ''.join(f'<option value="{url(book, ch)}">{esc(ch["chapterLabel"])}</option>' for ch in book['chapters'])
         controls = f'''<div class="toc-controls" aria-label="長篇目錄快速導覽"><div class="volume-pills" role="group" aria-label="按卷別篩選">{pills}</div><div class="toc-jump-row"><input id="toc-search" class="toc-input" type="search" placeholder="章號或標題關鍵字" aria-label="輸入章號或標題關鍵字"><button id="toc-jump-btn" type="button" class="btn btn--primary">直達</button></div><div class="toc-secondary-row"><select id="toc-select" class="toc-select" aria-label="快速跳轉至指定章節">{options}</select><button id="toc-sort-btn" type="button" class="btn btn--quiet" aria-pressed="false">正序</button></div></div><p id="toc-status" class="toc-status" role="status"></p>'''
     rows = ''.join(f'''<li class="chapter-item" data-volume="{esc(ch['volume'])}" data-book="{esc(book['slug'])}" data-chapter="{esc(ch['slug'])}" data-order="{ch['chapterNumber'] or ''}" data-title="{esc(ch['title'])}">{a(url(book, ch), f'<span class="chapter-link__main"><span class="chapter-num">{esc(str(ch["chapterNumber"]).zfill(2) if ch["chapterNumber"] else ch["chapterLabel"])}</span><span class="chapter-title">{esc(ch["title"])}</span></span><span class="chapter-date">{ch["updatedAt"]}</span>{private_preview_tag(ch)}<span class="read-badge" hidden>已讀</span><span class="last-read-badge" hidden>上次讀到</span>', 'chapter-link')}</li>''' for ch in book['chapters'])
-    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><div class="kicker">{esc(book['status'])} · {esc(book['demoLabel'])}</div><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><p class="book-synopsis">{esc(book['synopsis'])}</p>{actions(book, True)}{('<p class="author-card">' + esc(book['author']['bio']) + '</p>') if book['author']['bio'] else ''}{discussion_section(book)}{offline_controls(book)}</aside><section aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">分卷與章節目錄</h2><span class="section-meta">共 {book['chapterCount']} {esc(book['chapterUnit'])}</span></div>{age_entry(True) if concealed else ''}<p class="last-read-note" data-book="{esc(book['slug'])}" hidden></p>{controls}{''.join(section_nav(book,ch) for ch in book['chapters'])}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{rows}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>'''
+    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><div class="kicker">{esc(book['status'])} · {esc(book['demoLabel'])}</div><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><p class="book-synopsis">{esc(book['synopsis'])}</p>{actions(book, True, show_toc=False)}{('<p class="author-card">' + esc(book['author']['bio']) + '</p>') if book['author']['bio'] else ''}{discussion_section(book)}{offline_controls(book)}</aside><section aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">分卷與章節目錄</h2><span class="section-meta">共 {book['chapterCount']} {esc(book['chapterUnit'])}</span></div>{age_entry(True) if concealed else ''}<p class="last-read-note" data-book="{esc(book['slug'])}" hidden></p>{controls}{''.join(section_nav(book,ch) for ch in book['chapters'])}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{rows}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>'''
 
 
 def section_nav(book, chapter):
