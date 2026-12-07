@@ -22,12 +22,14 @@ def check_workflow(root):
     require('contents: read' in text and 'pages: write' in text and 'id-token: write' in text,'Missing workflow permissions')
 
 class Links(HTMLParser):
-    def __init__(self):super().__init__();self.links=[];self.ids=set();self.toc=False;self.discussion=[];self.discussion_icons=[]
+    def __init__(self):super().__init__();self.links=[];self.ids=set();self.toc=False;self.discussion=[];self.discussion_icons=[];self.follow=[];self.follow_icons=[]
     def handle_starttag(self,tag,attrs):
         attrs=dict(attrs)
         if tag=='base':return
         if tag=='a' and attrs.get('class')=='discussion-link':self.discussion.append(attrs)
         if tag=='svg' and attrs.get('class')=='discussion-icon':self.discussion_icons.append(attrs)
+        if tag=='a' and attrs.get('class')=='follow-link':self.follow.append(attrs)
+        if tag=='svg' and attrs.get('class')=='follow-icon':self.follow_icons.append(attrs)
         if tag=='select':self.toc=attrs.get('id')=='toc-select'
         if attrs.get('id'):self.ids.add(attrs['id'])
         for key in ('href','src'):
@@ -60,10 +62,26 @@ def verify(root=ROOT,base_path='nightpages'):
     discussion_pages=0;discussion_links=0
     for frame in ('default','unlocked'):
         require('discussion-section' not in pages['/'][frame]['body'],'Homepage must not include book discussion')
+    expected_follow=list(data['site']['followLinks'].values())
+    for route in pages:
+        page=source_records[route.lstrip('/')+'index.html'][1]
+        for frame in ('default','unlocked','prompt'):
+            if frame not in page:continue
+            parser=Links();body=page[frame]['body'];parser.feed(body)
+            expected=expected_follow if route=='/' and frame!='prompt' else []
+            require([link['href'] for link in parser.follow]==expected,'Homepage follow links differ or appear elsewhere')
+            require(len(parser.follow_icons)==len(expected),'Follow icon count differs')
+            for link in parser.follow:require(link.get('target')=='_blank' and set(link.get('rel','').split())=={'noopener','noreferrer'},'Unsafe follow link')
+            for icon in parser.follow_icons:require(icon.get('aria-hidden')=='true' and icon.get('focusable')=='false','Follow icon must be decorative')
+            if route=='/' and frame!='prompt' and data['books']:
+                require(body.index('home-updates')<body.index('home-mast')<body.index('home-catalog'),'Home content order differs')
+                if expected:require(body.index('follow-section')>body.index('home-catalog'),'Follow section must finish homepage')
     for b in data['books']:
         expected_links=list(b['discussionLinks'].values())
         for ch in [None]+b['chapters']:
             page=source_records[build.url(b,ch).lstrip('/')+'index.html'][1]
+            if ch is None:
+                for frame in ('default','unlocked'):require('查看目錄' not in page[frame]['body'],'Book page must omit redundant TOC action')
             for frame in ('default','unlocked'):
                 parser=Links();parser.feed(page[frame]['body'])
                 gated=frame=='default' and (b['ageRestricted'] or ch and ch['ageRestricted'])
