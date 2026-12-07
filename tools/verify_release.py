@@ -22,10 +22,12 @@ def check_workflow(root):
     require('contents: read' in text and 'pages: write' in text and 'id-token: write' in text,'Missing workflow permissions')
 
 class Links(HTMLParser):
-    def __init__(self):super().__init__();self.links=[];self.ids=set();self.toc=False
+    def __init__(self):super().__init__();self.links=[];self.ids=set();self.toc=False;self.discussion=[];self.discussion_icons=[]
     def handle_starttag(self,tag,attrs):
         attrs=dict(attrs)
         if tag=='base':return
+        if tag=='a' and attrs.get('class')=='discussion-link':self.discussion.append(attrs)
+        if tag=='svg' and attrs.get('class')=='discussion-icon':self.discussion_icons.append(attrs)
         if tag=='select':self.toc=attrs.get('id')=='toc-select'
         if attrs.get('id'):self.ids.add(attrs['id'])
         for key in ('href','src'):
@@ -55,6 +57,25 @@ def verify(root=ROOT,base_path='nightpages'):
     covers={b['coverImage'] for b in data['books'] if b.get('coverImage')}
     require({p.name for p in (output/'assets/covers').iterdir()}==covers,'Missing or extra release cover')
     for name in covers:require((output/'assets/covers'/name).read_bytes()==(root/'src/covers'/name).read_bytes(),'Cover bytes differ')
+    discussion_pages=0;discussion_links=0
+    for frame in ('default','unlocked'):
+        require('discussion-section' not in pages['/'][frame]['body'],'Homepage must not include book discussion')
+    for b in data['books']:
+        expected_links=list(b['discussionLinks'].values())
+        for ch in [None]+b['chapters']:
+            page=source_records[build.url(b,ch).lstrip('/')+'index.html'][1]
+            for frame in ('default','unlocked'):
+                parser=Links();parser.feed(page[frame]['body'])
+                gated=frame=='default' and (b['ageRestricted'] or ch and ch['ageRestricted'])
+                expected=[] if gated else expected_links
+                require([link['href'] for link in parser.discussion]==expected,'Discussion mapping or age gate differs: '+build.url(b,ch))
+                require(len(parser.discussion_icons)==len(expected),'Discussion icon count differs')
+                for link in parser.discussion:
+                    require(link.get('target')=='_blank' and set(link.get('rel','').split())=={'noopener','noreferrer'},'Unsafe discussion navigation')
+                for icon in parser.discussion_icons:
+                    require(icon.get('aria-hidden')=='true' and icon.get('focusable')=='false','Decorative discussion icon must not receive focus')
+            if 'prompt' in page:require('discussion-section' not in page['prompt']['body'],'Age prompt exposes discussion')
+            if expected_links:discussion_pages+=1;discussion_links+=len(expected_links)
     for b in data['books']:
         if b['ageRestricted']:
             require('restricted-book-teaser' in pages['/']['default']['body'],'Restricted book discovery card missing')
@@ -118,7 +139,7 @@ def verify(root=ROOT,base_path='nightpages'):
         for filename,mime in [('manifest.webmanifest','application/manifest+json'),('assets/app.js','application/javascript')]+[('assets/covers/'+name,'image/png' if name.endswith('.png') else 'image/jpeg') for name in covers]:
             conn.request('GET','/'+base_path+'/'+filename);res=conn.getresponse();require(res.status==200 and res.getheader('Content-Type','').split(';')[0]==mime,'Asset MIME mismatch');res.read();http_checks+=1
     finally:server.shutdown();server.server_close();thread.join()
-    return dict(books=len(data['books']),chapters=sum(b['chapterCount'] for b in data['books']),ordinaryReadableBooks=len(safe['books']),ordinaryReadableChapters=sum(b['chapterCount'] for b in safe['books']),covers=len(covers),linksChecked=checked,httpChecks=http_checks,basePath='/'+base_path+'/')
+    return dict(books=len(data['books']),chapters=sum(b['chapterCount'] for b in data['books']),ordinaryReadableBooks=len(safe['books']),ordinaryReadableChapters=sum(b['chapterCount'] for b in safe['books']),covers=len(covers),discussionPages=discussion_pages,discussionLinks=discussion_links,linksChecked=checked,httpChecks=http_checks,basePath='/'+base_path+'/')
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--root',type=Path,default=ROOT);parser.add_argument('--base-path',default='nightpages');args=parser.parse_args()
     try:result=verify(args.root,args.base_path)
