@@ -45,6 +45,12 @@ def record(text):
 def verify(root=ROOT,base_path='nightpages'):
     root=Path(root).resolve();output=root/'dist-release';require((output/'index.html').is_file(),'Build with python build.py --release first')
     check_workflow(root);data=build.load_site_data(root,release=True);pages=build.make_pages(data)
+    app=(output/'assets/app.js').read_text(encoding='utf-8')
+    if build.GOATCOUNTER_ENDPOINT:
+        analytics=(root/'src/assets/goatcounter.js').read_text(encoding='utf-8').replace('__GOATCOUNTER_ENDPOINT__',json.dumps(build.GOATCOUNTER_ENDPOINT))
+        require(app==analytics+'\n'+(root/'src/assets/app.js').read_text(encoding='utf-8'),'Release analytics/runtime source differs')
+        require(build.GOATCOUNTER_ENDPOINT not in (root/'preview-release.html').read_text(encoding='utf-8'),'Standalone preview must not include analytics')
+    require('goatcounter' not in (output/'offline.html').read_text(encoding='utf-8'),'Offline fallback must not include analytics')
     expected={route.lstrip('/')+'index.html' for route in pages}
     actual={p.relative_to(output).as_posix() for p in output.glob('books/*/*/index.html')}|{p.relative_to(output).as_posix() for p in output.glob('books/*/index.html')}|{'index.html'}
     require(expected==actual,'Eligible page routes differ from generated files')
