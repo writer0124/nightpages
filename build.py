@@ -20,6 +20,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
+# Public collection endpoint only; set to '' to disable analytics in release builds.
+GOATCOUNTER_ENDPOINT = 'https://nightpages.goatcounter.com/count'
 RESERVED = {'con', 'prn', 'aux', 'nul'} | {f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10)}
 
 
@@ -613,7 +615,13 @@ def build(root=ROOT, release=False, single_file=None, private_content=None):
     single_css = css
     for name, image in covers.items():
         single_css = single_css.replace('covers/'+name, 'data:'+('image/png' if name.endswith('.png') else 'image/jpeg')+';base64,'+base64.b64encode(image).decode('ascii'))
-    outputs = {'.nojekyll': '', 'assets/style.css': css, 'assets/app.js': app}
+    # Keep HTML bytes stable so a PWA update can migrate downloaded chapters.
+    # The standalone preview always uses the original app source below.
+    release_app = app
+    if release and GOATCOUNTER_ENDPOINT:
+        analytics = (root / 'src/assets/goatcounter.js').read_text(encoding='utf-8')
+        release_app = analytics.replace('__GOATCOUNTER_ENDPOINT__', json.dumps(GOATCOUNTER_ENDPOINT)) + '\n' + app
+    outputs = {'.nojekyll': '', 'assets/style.css': css, 'assets/app.js': release_app}
     outputs.update({'assets/covers/'+name:image for name,image in covers.items()})
     def converted_record(record, route, single=False):
         result = {key: {**record[key], 'header': convert_links(record[key]['header'], route, single), 'body': convert_links(record[key]['body'], route, single)} for key in ('default', 'unlocked', 'prompt') if key in record}
