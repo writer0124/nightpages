@@ -1,0 +1,9 @@
+* text=auto
+*.py text eol=lf
+*.yml text eol=lf
+README.md text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+content/published/** -text
+data/authors.json -text
+src/** -text

@@ -1,0 +1,8 @@
+/dist/
+/dist-release/
+/preview*.html
+/.build-*/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
