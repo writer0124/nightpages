@@ -130,7 +130,7 @@
       toggle.onclick = function () {
         var open = this.getAttribute('aria-expanded') !== 'true';
         this.setAttribute('aria-expanded', String(open));
-        this.textContent = open ? '收起搜尋' : '搵章節';
+        this.textContent = open ? '收起搜尋' : '搜尋章節';
         panel.hidden = !open;
         if (open) input.focus();
         else { input.value = ''; update(); }
@@ -173,7 +173,7 @@
   function record() {
     if (!routePages) return staticPage;
     var found = routePages[window.NightPagesNavigation.intent().route];
-    return found || {hasRestricted:false, default:{title:'找不到章節',mode:'home',header:'<a class="brand-link" href="#/">返回書架</a>',body:'<h1>找不到這個作品或章節</h1><p><a href="#/">返回書架</a></p>'}};
+    return found || {hasRestricted:false, default:{title:'找不到章節',mode:'home',header:'<a class="brand-link" href="#/">返回書架</a>',body:'<h1>找不到指定的作品或章節</h1><p><a href="#/">返回書架</a></p>'}};
   }
   function scrollSection() {
     var raw = location.hash || '';
