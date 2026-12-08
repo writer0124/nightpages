@@ -28,7 +28,7 @@
   function openPreferences(){var panel=document.getElementById('reading-preferences'),progress=window.NightPagesProgress;if(!panel||preferencesOpen)return;if(progress){progress.save();preferencesReturn=progress.captureLive();progress.suspendLayout(preferencesReturn);}else preferencesReturn={plain:true,y:scrollY};preferencesOpen=true;panel.hidden=false;var entry=document.getElementById('preferences-toggle');if(entry)entry.setAttribute('aria-expanded','true');prefs();panel.focus({preventScroll:true});var oldScroll=document.documentElement.style.scrollBehavior;document.documentElement.style.scrollBehavior='auto';panel.scrollIntoView({block:'start',behavior:'auto'});document.documentElement.style.scrollBehavior=oldScroll;}
 
   function closePreferences(restore){if(!preferencesOpen)return;var panel=document.getElementById('reading-preferences');preferencesOpen=false;if(panel)panel.hidden=true;var entry=document.getElementById('preferences-toggle');if(entry){entry.setAttribute('aria-expanded','false');if(restore)entry.focus({preventScroll:true});}if(window.NightPagesProgress)window.NightPagesProgress.resumeLayout(restore?preferencesReturn:null);else if(restore&&preferencesReturn)window.scrollTo(0,preferencesReturn.y||0);preferencesReturn=null;}
-  if(window.NightPagesPrefs)window.NightPagesPrefs.subscribe(function(event){var progress=window.NightPagesProgress;if(event.phase==='before'&&!preferencesOpen&&progress){preferencesBefore=progress.captureLive();progress.suspendLayout(preferencesBefore);}if(event.phase==='after'){prefs();if(!preferencesOpen&&progress){progress.resumeLayout(preferencesBefore);preferencesBefore=null;}}});
+  if(window.NightPagesPrefs)window.NightPagesPrefs.subscribe(function(event){var progress=window.NightPagesProgress;if(event.phase==='before'&&!preferencesOpen&&progress){preferencesBefore=progress.captureLive();progress.suspendLayout(preferencesBefore);}if(event.phase==='after'){prefs();measureBookSynopsis();if(!preferencesOpen&&progress){progress.resumeLayout(preferencesBefore);preferencesBefore=null;}}});
   document.addEventListener('change',function(event){var field=event.target;if(field.dataset&&field.dataset.pref&&window.NightPagesPrefs){var change={};change[field.dataset.pref]=/^(size|leading)$/.test(field.dataset.pref)?Number(field.value):field.value;window.NightPagesPrefs.set(change);}});
   document.addEventListener('keydown',function(event){if(event.key==='Escape'&&preferencesOpen){event.preventDefault();closePreferences(true);}});
   ['wheel','touchmove','keydown'].forEach(function(type){document.addEventListener(type,function(event){if(preferencesOpen&&event.isTrusted!==false&&!(event.target.closest&&event.target.closest('#reading-preferences')))panelUserUntil=Date.now()+1800;},{passive:true});});
@@ -67,49 +67,79 @@
     var max = document.documentElement.scrollHeight - innerHeight;
     bar.style.width = (max > 0 ? Math.max(0, Math.min(100, scrollY / max * 100)) : 100) + '%';
   }
+  var synopsisObserver = null;
+  var synopsisText = null;
+  var synopsisButton = null;
+  function measureBookSynopsis() {
+    if (!synopsisText || !synopsisButton) return;
+    var lineHeight = parseFloat(getComputedStyle(synopsisText).lineHeight);
+    var overflow = synopsisText.scrollHeight > lineHeight * 2 + 1;
+    synopsisButton.hidden = !overflow;
+    if (!overflow) synopsisButton.setAttribute('aria-expanded', 'false');
+    synopsisButton.textContent = synopsisButton.getAttribute('aria-expanded') === 'true' ? '收起' : '展開';
+    synopsisText.classList.toggle('book-story-text--collapsed', overflow && synopsisButton.getAttribute('aria-expanded') !== 'true');
+  }
+  function initBookSynopsis() {
+    if (synopsisObserver) synopsisObserver.disconnect();
+    synopsisObserver = null;
+    synopsisText = document.getElementById('book-story-text');
+    synopsisButton = document.getElementById('book-story-toggle');
+    if (!synopsisText || !synopsisButton) return;
+    synopsisButton.onclick = function () {
+      var expanded = this.getAttribute('aria-expanded') !== 'true';
+      this.setAttribute('aria-expanded', String(expanded));
+      this.textContent = expanded ? '收起' : '展開';
+      synopsisText.classList.toggle('book-story-text--collapsed', !expanded);
+    };
+    measureBookSynopsis();
+    if (window.ResizeObserver) {
+      synopsisObserver = new ResizeObserver(measureBookSynopsis);
+      synopsisObserver.observe(synopsisText);
+    }
+  }
   function initToc() {
+    initBookSynopsis();
     var list = document.getElementById('chapter-list');
     if (!list) return;
     var input = document.getElementById('toc-search');
+    var toggle = document.getElementById('toc-search-toggle');
+    var panel = document.getElementById('toc-search-panel');
     var items = Array.from(list.querySelectorAll('.chapter-item'));
-    var volume = 'ALL', reversed = false;
-    var pills = Array.from(document.querySelectorAll('[data-volume-filter]'));
+    var headings = Array.from(list.querySelectorAll('.chapter-volume-heading'));
+    var empty = document.getElementById('toc-empty');
     function update() {
       var query = input ? input.value.trim().toLowerCase() : '';
+      var numeric = /^\d+$/.test(query);
       var count = 0;
-      (reversed ? items.slice().reverse() : items).forEach(function (li) {
-        list.appendChild(li);
-        var matches = (volume === 'ALL' || li.dataset.volume === volume) && (!query || li.dataset.order === query || li.dataset.title.toLowerCase().includes(query));
-        li.hidden = !matches;
+      items.forEach(function (row) {
+        var matches = !query || (numeric ? row.dataset.order !== '' && Number(row.dataset.order) === Number(query) : row.dataset.title.toLowerCase().includes(query));
+        row.hidden = !matches;
         if (matches) count++;
       });
+      headings.forEach(function (heading) {
+        heading.hidden = !items.some(function (row) { return !row.hidden && row.dataset.volume === heading.dataset.volume; });
+      });
       var status = document.getElementById('toc-status');
-      if (status) status.textContent = '顯示 ' + count + ' / ' + items.length + ' ' + (list.dataset.unit || '章');
-      document.getElementById('toc-empty').hidden = count > 0;
+      if (status) status.textContent = query ? '找到 ' + count + ' ' + (list.dataset.unit || '章') : '';
+      if (empty) empty.hidden = count > 0;
     }
-    function jump() {
-      var query = input.value.trim();
-      // Only an exact chapter number is a jump; title keywords remain a search.
-      if (/^\d+$/.test(query)) {
-        var found = items.find(function (li) { return li.dataset.order && Number(li.dataset.order) === Number(query); });
-        if (found) { if(window.NightPagesProgress)window.NightPagesProgress.prepareNavigation();location.href = found.querySelector('a').getAttribute('href'); return; }
-        toast('找不到第 ' + query + ' 章');
-      }
-      update();
-    }
-    pills.forEach(function (button) {
-      button.onclick = function () {
-        volume = button.dataset.volumeFilter;
-        pills.forEach(function (b) { b.setAttribute('aria-pressed', String(b === button)); });
-        update();
-      };
-    });
-    if (input) {
+    if (input && toggle && panel) {
       input.oninput = update;
-      input.onkeydown = function (event) { if (event.key === 'Enter') { event.preventDefault(); jump(); } };
-      document.getElementById('toc-jump-btn').onclick = jump;
-      document.getElementById('toc-select').onchange = function () { if (this.value){if(window.NightPagesProgress)window.NightPagesProgress.prepareNavigation();location.href = this.value;} };
-      document.getElementById('toc-sort-btn').onclick = function () { reversed = !reversed; this.textContent = reversed ? '倒序' : '正序'; this.setAttribute('aria-pressed', String(reversed)); update(); };
+      toggle.onclick = function () {
+        var open = this.getAttribute('aria-expanded') !== 'true';
+        this.setAttribute('aria-expanded', String(open));
+        this.textContent = open ? '收起搜尋' : '搵章節';
+        panel.hidden = !open;
+        if (open) input.focus();
+        else { input.value = ''; update(); }
+      };
+      input.onkeydown = function (event) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          toggle.click();
+          toggle.focus();
+        }
+      };
     }
     update();
   }
@@ -211,7 +241,7 @@
   addEventListener('pagehide',function(){if(window.NightPagesProgress)window.NightPagesProgress.save();if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();if(record()&&record().hasRestricted){promptVisible=false;renderAgePage({lock:true});}});
   addEventListener('pageshow',function(event){if(event&&event.persisted){if(record()&&record().hasRestricted)renderAgePage();else{prefs();if(window.NightPagesProgress)window.NightPagesProgress.afterRender({keepBrowserPosition:true});}scrollSection();}else prefs();});
   addEventListener('scroll', progress, {passive:true});
-  addEventListener('resize', progress);
+  addEventListener('resize', function () { progress(); measureBookSynopsis(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
