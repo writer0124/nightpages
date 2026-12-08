@@ -117,8 +117,10 @@
         if (matches) count++;
       });
       headings.forEach(function (heading) {
-        heading.hidden = !items.some(function (row) { return !row.hidden && row.dataset.volume === heading.dataset.volume; });
+        heading.hidden = !items.some(function (row) { return !row.hidden && (heading.dataset.group ? row.dataset.group === heading.dataset.group : row.dataset.volume === heading.dataset.volume); });
       });
+      var ageHeading = list.querySelector('.chapter-age-heading');
+      if (ageHeading) ageHeading.hidden = !items.some(function (row) { return !row.hidden && row.dataset.restricted === 'true'; });
       var status = document.getElementById('toc-status');
       if (status) status.textContent = query ? '找到 ' + count + ' ' + (list.dataset.unit || '章') : '';
       if (empty) empty.hidden = count > 0;
@@ -198,7 +200,9 @@
       document.getElementById(id).className = 'container' + (frame.mode === 'home' ? '' : ' container--' + frame.mode) + (id === 'header-inner' ? ' site-header__inner' : '');
     });
     var revoke = document.querySelector('.age-revoke');
-    if (revoke) revoke.hidden = !page.hasRestricted || !confirmed;
+    var homeRevoke = document.querySelector('.home-age-revoke');
+    if (homeRevoke) homeRevoke.hidden = !page.hasRestricted || !confirmed;
+    if (revoke) revoke.hidden = !page.hasRestricted || !confirmed || !!homeRevoke;
     prefs(); initToc(); progress();
     if(window.NightPagesProgress)window.NightPagesProgress.afterRender(options);
     if(window.NightPagesOffline)window.NightPagesOffline.refresh();
