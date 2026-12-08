@@ -123,11 +123,3 @@ summary: "鄧鑫為捉弄建明，在黑板寫下小測取消，全班都當了�
 志遠把最後一張桌推回原位，說：「你要是寫『放學取消』，現在就不用委屈了。」
 
 鄧鑫張了嘴，還沒說出話，建明已先笑出了聲。
-
-<p><br class="smart"></p>
-
-後備位置：
-
-<p><br class="smart"></p>
-
-https://writer0124\.github\.io/nightpages/index\.html
