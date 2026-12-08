@@ -2,11 +2,11 @@
 
 老王與方傑的作品閱讀站。Python標準函式庫建置、無外部套件；原碼可用於GitHub Pages專案網址，未設定自訂域名。
 
-目前七書195篇：習慣離開60、不必變成另一個人26、一生之遙3、各自回家1、有誰共鳴・續90、其18+分支10、有誰共鳴・再續目前1–5章。六書185篇可直接閱讀；18+分支封面／書名可見，目錄／警示／正文需同分頁年齡確認。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
+目前七書197篇：習慣離開60、不必變成另一個人27、一生之遙4、各自回家1、有誰共鳴・續90、其18+分支10、有誰共鳴・再續目前1–5章。六書187篇可直接閱讀；18+分支封面／書名可見，目錄／警示／正文需同分頁年齡確認。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
 
 ## 你自行上傳與發布
 
-本包只是準備好的原碼。尚未對 `writer0124/nightpages` 做任何commit、push、設定變更或部署。不要把ZIP本身當成網站內容上傳，也不要再包一層資料夾。
+本包是已發布網站的更新原碼，正式站為 https://writer0124.github.io/nightpages/ 。上傳更新後仍須手動執行發布流程。不要把ZIP本身當成網站內容上傳，也不要再包一層資料夾。
 
 ### 建議：GitHub Desktop
 
@@ -26,7 +26,7 @@
 
 1. Repo的Settings → Pages → Build and deployment → Source，選 **GitHub Actions**。
 2. Actions → **Publish 夜行紙頁 (manual)** → Run workflow，選main，再按Run workflow。
-3. 等build、deploy都綠燈後開啟該次工作流程提供的網址。預期專案網址為 `https://writer0124.github.io/nightpages/`，這不是已上線的聲明。
+3. 等build、deploy都綠燈後開啟該次工作流程提供的網址。正式專案網址為 `https://writer0124.github.io/nightpages/`。
 
 工作流程只有workflow_dispatch手動觸發，沒有push、PR或排程自動發布。即使日後上傳新章，也須再由你手動Run workflow才更新網站。[GitHub Pages官方工作流程說明](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
 
@@ -52,7 +52,7 @@ python serve.py --release --base-path nightpages
 
 本機開啟 `http://127.0.0.1:8766/nightpages/`，或根路徑 `/`。server只綁127.0.0.1、只提供生成頁面；不提供原碼／作者設定。Ctrl+C停止。多頁dist-release是正式網址來源；額外產生的preview-release.html供單檔比較，不會上傳Pages artifact。
 
-公開原碼只含本站目前已確認195篇、七封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
+公開原碼只含本站目前已確認197篇、七封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
 
 新增章節：在 `content/published/<書籍slug>/` 加一個Markdown，沿用現有front matter格式，明確填固定slug、正整數order／chapterNumber、原title、updatedAt、published:true、isDemo:false及ageRestricted。摘要summary可選。slug不跟隨改題變更，重複slug／章號／排序會報錯；重建自動更新目錄、最近更新及前後章。未發表或不擬公開的稿件不要放入這個公共repo，.gitignore不是保護。
 
