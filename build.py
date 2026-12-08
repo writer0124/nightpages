@@ -255,6 +255,7 @@ def projection(data, ordinary=False):
             books.append(summarize_book(book, chapters))
     books.sort(key=lambda b: (b['updatedTimestamp'], b['slug']), reverse=True)
     books.sort(key=lambda b: not b['featured'])
+    books.sort(key=lambda b: all(ch['ageRestricted'] for ch in b['chapters']))
     updates = [dict(book=b, chapter=ch) for b in books for ch in b['chapters']]
     updates.sort(key=lambda u: (u['chapter']['updatedTimestamp'], u['chapter']['order'], u['book']['slug']), reverse=True)
     return dict(site=data['site'], books=books, recentUpdates=updates[:6], hasRestricted=any(ch['ageRestricted'] for b in data['books'] for ch in b['chapters']))
@@ -455,42 +456,58 @@ def follow_section(site):
 
 
 def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=False):
-    site, books = data['site'], data['books']
+    site = data['site']
+    ordinary_data = projection(data, True)
+    ordinary_books = ordinary_data['books']
+    restricted_books = [b for b in data['books'] if all(ch['ageRestricted'] for ch in b['chapters'])]
+    books = ordinary_books + restricted_books
     mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + (f'<p class="masthead-demo">{esc(site["demoNotice"])}</p>' if site['demoNotice'] else '') + '</section>'
     if not books and not restricted_teasers:
         return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">尚未有已確認上架的作品。</p>' + follow_section(site)
-    hero = '<div class="home-reading"><h1 class="hero-title" data-home-heading>作品書架</h1><section id="last-read-hero" class="featured-hero" aria-labelledby="last-read-heading" hidden></section>' + ''.join(home_reading_candidate(book) for book in books) + ''.join(home_reading_candidate(teaser,True) for teaser in restricted_teasers) + '</div>'
+    hero = '<div class="home-reading"><h1 class="hero-title" data-home-heading>作品書架</h1><section id="last-read-hero" class="featured-hero" aria-labelledby="last-read-heading" hidden></section>' + ''.join(home_reading_candidate(book) for book in ordinary_books) + '</div>'
     rows = []
     for book in books:
-        rows.append(f'''<article class="catalog-item"><div class="catalog-item__top">{plate(book)}<div class="book-info"><div class="kicker">{esc(book['status'])} · {esc(book['category'])} · 共 {book['chapterCount']} {esc(book['chapterUnit'])}</div><h3 class="book-title">{a(url(book), esc(book['title']))}</h3><div class="book-byline">署名：{esc(book['author']['penName'])}</div><p class="book-synopsis">{esc(book['synopsis'])}</p><div class="book-latest-note">最近更新：{book['updatedAt']} ・ {esc(book['latestChapter']['title'])}</div>{actions(book)}</div></div></article>''')
+        rows.append(f'''<article class="catalog-item"><div class="catalog-item__top">{plate(book)}<div class="book-info"><div class="kicker">{('18+ · ' if all(ch['ageRestricted'] for ch in book['chapters']) else '')}{esc(book['status'])} · {esc(book['category'])} · 共 {book['chapterCount']} {esc(book['chapterUnit'])}</div><h3 class="book-title">{a(url(book), esc(book['title']))}</h3><div class="book-byline">署名：{esc(book['author']['penName'])}</div><p class="book-synopsis">{esc(book['synopsis'])}</p><div class="book-latest-note">最近更新：{book['updatedAt']} ・ {esc(book['latestChapter']['title'])}</div>{actions(book)}</div></div></article>''')
     rows.extend(restricted_shelf_teaser(teaser) for teaser in restricted_teasers)
+    revoke = '<div class="home-age-controls"><button type="button" class="btn btn--quiet js-only home-age-revoke" data-action="hide-age" hidden>重新隱藏 18+ 內容</button></div>' if data['hasRestricted'] and not ordinary else ''
     updates = []
-    for update in data['recentUpdates']:
+    for update in ordinary_data['recentUpdates']:
         b, ch = update['book'], update['chapter']
         updates.append('<li class="update-item">' + a(url(b, ch), f'<div class="update-row-top"><span class="update-book">《{esc(b["title"])}》・{esc(b["author"]["penName"])}</span><span class="update-date">{ch["updatedAt"]}</span></div><span class="update-chapter">{esc(ch["title"])}</span>', 'update-link') + '</li>')
-    return f'''<div class="home-grid"><aside class="editorial-sidebar home-updates" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">追更直達</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside><div class="home-mast">{mast}</div>{hero}<section class="home-catalog" aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}</section></div>''' + follow_section(site)
+    return f'''<div class="home-grid"><aside class="editorial-sidebar home-updates" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">追更直達</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside><div class="home-mast">{mast}</div>{hero}<section class="home-catalog" aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}{revoke}</section></div>''' + follow_section(site)
 
 
 def book_view(book, concealed=False):
     controls = ''
     if book['chapterCount'] >= 12:
         controls = '<button id="toc-search-toggle" class="text-action js-only" type="button" aria-expanded="false" aria-controls="toc-search-panel">搵章節</button>'
-    latest = a(url(book, book['latestChapter']), '最新一' + esc(book['chapterUnit']), 'text-action toc-latest') if book['chapterCount'] > 1 else ''
+    ordinary_chapters = [ch for ch in book['chapters'] if not ch['ageRestricted']]
+    mixed = bool(ordinary_chapters) and len(ordinary_chapters) < len(book['chapters'])
+    entry_chapters = ordinary_chapters if mixed else book['chapters']
+    latest = a(url(book, entry_chapters[-1]), '最新一' + esc(book['chapterUnit']), 'text-action toc-latest') if book['chapterCount'] > 1 else ''
     search = '<div id="toc-search-panel" class="toc-search-panel" hidden><label for="toc-search">輸入章號或章名</label><input id="toc-search" class="toc-input" type="search" placeholder="例如 87 或章名" autocomplete="off"><p id="toc-status" class="toc-status" role="status"></p></div>' if controls else ''
     rows = []
     previous_volume = None
-    for ch in book['chapters']:
+    display_chapters = sorted(book['chapters'], key=lambda ch: ch['ageRestricted']) if mixed else book['chapters']
+    group = 0
+    restricted_started = False
+    for ch in display_chapters:
+        if mixed and ch['ageRestricted'] and not restricted_started:
+            rows.append('<li class="chapter-age-heading"><h3>18+ 章節</h3></li>')
+            restricted_started = True
+            previous_volume = None
         volume = ch['volume']
         if volume and volume != previous_volume:
-            rows.append('<li class="chapter-volume-heading" data-volume="' + esc(volume) + '"><h3>' + esc(volume) + '</h3></li>')
+            group += 1
+            rows.append('<li class="chapter-volume-heading" data-group="' + str(group) + '" data-volume="' + esc(volume) + '"><h3>' + esc(volume) + '</h3></li>')
         previous_volume = volume
         number = str(ch['chapterNumber']).zfill(2) if ch['chapterNumber'] else ch['chapterLabel']
         label = '<span class="chapter-link__main"><span class="chapter-num">' + esc(number) + '</span><span class="chapter-title">' + esc(ch['title']) + '</span></span><span class="chapter-date">' + ch['updatedAt'] + '</span>' + private_preview_tag(ch) + '<span class="read-badge" hidden>已讀</span><span class="last-read-badge" hidden>上次讀到</span>'
-        rows.append('<li class="chapter-item" data-volume="' + esc(volume) + '" data-book="' + esc(book['slug']) + '" data-chapter="' + esc(ch['slug']) + '" data-order="' + esc(ch['chapterNumber'] or '') + '" data-title="' + esc(ch['title']) + '">' + a(url(book, ch), label, 'chapter-link') + '</li>')
+        rows.append('<li class="chapter-item" data-group="' + str(group) + '" data-restricted="' + str(ch['ageRestricted']).lower() + '" data-volume="' + esc(volume) + '" data-book="' + esc(book['slug']) + '" data-chapter="' + esc(ch['slug']) + '" data-order="' + esc(ch['chapterNumber'] or '') + '" data-title="' + esc(ch['title']) + '">' + a(url(book, ch), label, 'chapter-link') + (section_nav(book, ch) if mixed else '') + '</li>')
     synopsis = esc(book.get('storyBlurb') or book['synopsis'])
-    primary = a(url(book, book['firstChapter']) + '?start=1', '開始閱讀', 'btn btn--primary book-reading-link', 'data-book="' + esc(book['slug']) + '"')
+    primary = a(url(book, entry_chapters[0]) + '?start=1', '開始閱讀', 'btn btn--primary book-reading-link', 'data-book="' + esc(book['slug']) + '" data-ordinary-only="' + str(mixed).lower() + '"')
     author = '<p class="author-card">' + esc(book['author']['bio']) + '</p>' if book['author']['bio'] else ''
-    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><div class="book-story"><p id="book-story-text" class="book-story-text">{synopsis}</p><button id="book-story-toggle" type="button" class="text-action" aria-expanded="false" aria-controls="book-story-text" hidden>展開</button></div><div class="book-reading-action">{primary}<p class="book-resume-note" data-book="{esc(book['slug'])}" hidden></p></div>{author}</aside><section class="book-toc" aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">章節目錄</h2><div class="toc-heading-actions">{latest}{controls}</div></div>{age_entry(True) if concealed else ''}{search}{''.join(section_nav(book,ch) for ch in book['chapters'])}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{''.join(rows)}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>{offline_controls(book)}{discussion_section(book)}'''
+    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><div class="book-story"><p id="book-story-text" class="book-story-text">{synopsis}</p><button id="book-story-toggle" type="button" class="text-action" aria-expanded="false" aria-controls="book-story-text" hidden>展開</button></div><div class="book-reading-action">{primary}<p class="book-resume-note" data-book="{esc(book['slug'])}" hidden></p></div>{author}</aside><section class="book-toc" aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">章節目錄</h2><div class="toc-heading-actions">{latest}{controls}</div></div>{age_entry(True) if concealed else ''}{search}{''.join(section_nav(book,ch) for ch in book['chapters']) if not mixed else ''}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{''.join(rows)}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>{offline_controls(book)}{discussion_section(book)}'''
 
 
 def section_nav(book, chapter):
