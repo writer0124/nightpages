@@ -19,7 +19,7 @@ def make_handler(output, preview, base_path="nightpages"):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',base_path):raise ValueError('base-path 須為單一安全目錄名稱')
     aliases={'repo-name',base_path}
     class OutputHandler(SimpleHTTPRequestHandler):
-        extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.webmanifest':'application/manifest+json', '.js':'application/javascript'}
+        extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.webmanifest':'application/manifest+json', '.js':'application/javascript', '.webp':'image/webp'}
         def translate_path(self, path):
             raw = unquote(urlsplit(path).path)
             segments = raw.split('/')

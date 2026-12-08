@@ -61,3 +61,5 @@ python serve.py --release --base-path nightpages
 閱讀設定、日夜模式、段落書籤／上次讀到／已讀存於讀者瀏覽器；選用朗讀需本機中文聲音且不自動播放。多頁PWA可由讀者明確儲存整本供離線閱讀，快取可能被系統回收；單檔不註冊PWA。社交討論貼文網址可逐書填discussionLinks，沒有網址便不顯示，不代發貼文。
 
 驗證器依目前eligible內容自動計算路由及資源，未來加章不用手改頁數常數。它檢查release、年齡gate、封面bytes、全部內部連結／章節錨點、manifest／SW、根路徑及/nightpages/實際HTTP與MIME，不依賴私人來源或外部Python套件。
+
+封面使用預先壓縮的 WebP。`book.json` 的 `coverImage` 指定 384 px 版本，`coverThumbnail` 指定 192 px 版本；手機與書架用縮圖，桌面較大的作品／續讀封面用 384 px。原始大圖另外保存；Python 建置直接複製這兩份本機檔案，毋須安裝圖片套件。新增封面亦可沿用 PNG／JPEG，未填縮圖時使用 `coverImage`。
