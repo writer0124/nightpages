@@ -490,7 +490,7 @@ def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=Fal
     books = ordinary_books + restricted_books
     mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + (f'<p class="masthead-demo">{esc(site["demoNotice"])}</p>' if site['demoNotice'] else '') + '</section>'
     if not books and not restricted_teasers:
-        return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">尚未有已確認上架的作品。</p>' + follow_section(site)
+        return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">目前沒有已上架的作品。</p>' + follow_section(site)
     hero = '<div class="home-reading"><h1 class="hero-title" data-home-heading>作品書架</h1><section id="last-read-hero" class="featured-hero" aria-labelledby="last-read-heading" hidden></section>' + ''.join(home_reading_candidate(book) for book in ordinary_books) + '</div>'
     rows = []
     for book in books:
@@ -501,13 +501,13 @@ def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=Fal
     for update in ordinary_data['recentUpdates']:
         b, ch = update['book'], update['chapter']
         updates.append('<li class="update-item">' + a(url(b, ch), f'<div class="update-row-top"><span class="update-book">《{esc(b["title"])}》・{esc(b["author"]["penName"])}</span><span class="update-date">{ch["updatedAt"]}</span></div><span class="update-chapter">{esc(ch["title"])}</span>', 'update-link') + '</li>')
-    return f'''<div class="home-grid"><aside class="editorial-sidebar home-updates" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">追更直達</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside><div class="home-mast">{mast}</div>{hero}<section class="home-catalog" aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}{revoke}</section></div>''' + follow_section(site)
+    return f'''<div class="home-grid"><aside class="editorial-sidebar home-updates" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">最新章節</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside><div class="home-mast">{mast}</div>{hero}<section class="home-catalog" aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}{revoke}</section></div>''' + follow_section(site)
 
 
 def book_view(book, concealed=False):
     controls = ''
     if book['chapterCount'] >= 12:
-        controls = '<button id="toc-search-toggle" class="text-action js-only" type="button" aria-expanded="false" aria-controls="toc-search-panel">搵章節</button>'
+        controls = '<button id="toc-search-toggle" class="text-action js-only" type="button" aria-expanded="false" aria-controls="toc-search-panel">搜尋章節</button>'
     ordinary_chapters = [ch for ch in book['chapters'] if not ch['ageRestricted']]
     mixed = bool(ordinary_chapters) and len(ordinary_chapters) < len(book['chapters'])
     entry_chapters = ordinary_chapters if mixed else book['chapters']
