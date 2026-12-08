@@ -207,6 +207,34 @@ def discussion_links(meta, path):
     return result
 
 
+def cover_files(book):
+    return [book[key] for key in ('coverImage', 'coverThumbnail') if book.get(key)]
+
+
+def cover_mime(name):
+    return 'image/webp' if name.endswith('.webp') else ('image/png' if name.endswith('.png') else 'image/jpeg')
+
+
+def check_cover(root, name, path, field):
+    if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9-]+\.(?:png|jpg|jpeg|webp)', name):
+        fail(path, field, '須為本機 PNG／JPEG／WebP 檔名')
+    image = root / 'src/covers' / name
+    if not image.is_file() or not within(image, root) or not within(image, root / 'src/covers'):
+        fail(path, field, '找不到安全的本機封面')
+    binary = image.read_bytes()
+    if name.endswith('.webp'):
+        valid = (len(binary) >= 20 and binary[:4] == b'RIFF' and binary[8:12] == b'WEBP'
+                 and int.from_bytes(binary[4:8], 'little') + 8 == len(binary)
+                 and binary[12:16] in (b'VP8 ', b'VP8L', b'VP8X'))
+    elif name.endswith('.png'):
+        valid = binary.startswith(b'\x89PNG\r\n\x1a\n')
+    else:
+        valid = binary.startswith(b'\xff\xd8\xff') and binary.endswith(b'\xff\xd9')
+    if not valid:
+        fail(path, field, '封面副檔名與圖片格式不符')
+    return name
+
+
 def summarize_book(book, chapters):
     result = dict(book)
     result.update(chapters=chapters, chapterCount=len(chapters), firstChapter=chapters[0], latestChapter=chapters[-1],
@@ -321,14 +349,13 @@ def load_site_data(root=ROOT, release=False, private_content=None):
             ('title', None), ('subtitle', ''), ('status', ''), ('category', ''), ('synopsis', ''), ('storyBlurb', ''),
             ('chapterUnit', '章'), ('coverTone', 'indigo'), ('coverEmblem', '書'))}
         cover = meta.get('coverImage', '')
+        thumbnail = meta.get('coverThumbnail', '')
         if cover:
-            if not isinstance(cover, str) or not re.fullmatch(r'[a-z0-9-]+\.(?:png|jpg|jpeg)', cover): fail(path, 'coverImage', '須為本機 PNG／JPEG 檔名')
-            image = root / 'src/covers' / cover
-            if not image.is_file() or not within(image, root) or not within(image, root / 'src/covers'): fail(path, 'coverImage', '找不到安全的本機封面')
-            binary=image.read_bytes()
-            valid=binary.startswith(b'\x89PNG\r\n\x1a\n') if cover.endswith('.png') else binary.startswith(b'\xff\xd8\xff') and binary.endswith(b'\xff\xd9')
-            if not valid: fail(path, 'coverImage', '封面副檔名與 PNG／JPEG 格式不符')
-            book.update(coverImage=cover, coverAlt=text_field(meta, 'coverAlt', path))
+            book.update(coverImage=check_cover(root, cover, path, 'coverImage'), coverAlt=text_field(meta, 'coverAlt', path))
+            if thumbnail:
+                book['coverThumbnail'] = check_cover(root, thumbnail, path, 'coverThumbnail')
+        elif thumbnail:
+            fail(path, 'coverThumbnail', '縮圖必須同時設定 coverImage')
         if book['coverTone'] not in ('indigo', 'vermilion', 'ochre'):
             fail(path, 'coverTone', '只可用 indigo、vermilion、ochre')
         book.update(slug=slug, author=author, featured=meta.get('featured') is True,
@@ -574,7 +601,7 @@ def make_pages(data):
     gate = dict(title='18+ 年齡確認', mode='home', header=a('/', '<span class="brand-title">← 書架</span>', 'brand-link'), body=age_gate())
     full = {'/': dict(title=site['title'] + ' — ' + site['subtitle'], mode='home', header=a('/', f'<span class="brand-title">{esc(site["title"])}</span><span class="brand-sub">{esc(site["subtitle"])}</span>', 'brand-link'), body=home(data))}
     # Only explicitly allowed discovery metadata reaches the ordinary shelf.
-    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName'],coverImage=b.get('coverImage','')) for b in data['books'] if b['slug'] not in safe_books]
+    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName'],coverImage=b.get('coverImage',''),coverThumbnail=b.get('coverThumbnail','')) for b in data['books'] if b['slug'] not in safe_books]
     mixed_restriction=any(b['slug'] in safe_books and len(safe_books[b['slug']]['chapters'])<len(b['chapters']) for b in data['books'])
     safe = {'/': dict(full['/'], body=home(ordinary, True, teasers, mixed_restriction))}
     for b in data['books']:
@@ -620,7 +647,7 @@ def convert_links(fragment, route, single=False):
 def add_service_worker(outputs, data, root, release):
     template=(root/'src/service-worker.js').read_text(encoding='utf-8')
     digests={name:hashlib.sha256(value if isinstance(value,bytes) else value.encode('utf-8')).hexdigest() for name,value in outputs.items() if not name.startswith('.')}
-    books={book['slug']:['books/'+book['slug']+'/index.html']+['books/'+book['slug']+'/'+ch['slug']+'/index.html' for ch in book['chapters']]+(['assets/covers/'+book['coverImage']] if book.get('coverImage') else []) for book in data['books']}
+    books={book['slug']:['books/'+book['slug']+'/index.html']+['books/'+book['slug']+'/'+ch['slug']+'/index.html' for ch in book['chapters']]+['assets/covers/'+name for name in cover_files(book)] for book in data['books']}
     core=['index.html','offline.html','manifest.webmanifest']+[name for name in digests if name.startswith(('assets/','icons/')) and not name.startswith('assets/covers/')]
     config={'mode':'release' if release else 'preview','digests':digests,'books':books,'core':core}
     revision=hashlib.sha256((template+json.dumps(config,sort_keys=True)).encode('utf-8')).hexdigest()[:20]
@@ -636,12 +663,13 @@ def build(root=ROOT, release=False, single_file=None, private_content=None):
     pages = make_pages(data)
     css = (root / 'src/assets/style.css').read_text(encoding='utf-8')
     app = (root / 'src/assets/app.js').read_text(encoding='utf-8')
-    covers = {b['coverImage']:(root/'src/covers'/b['coverImage']).read_bytes() for b in data['books'] if b.get('coverImage')}
-    cover_css = ''.join('.cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b.get('coverImage'))
+    covers = {name:(root/'src/covers'/name).read_bytes() for b in data['books'] for name in cover_files(b)}
+    cover_css = ''.join('.cover-art--'+b['slug']+'{background-image:url("covers/'+b.get('coverThumbnail',b['coverImage'])+'")}' for b in data['books'] if b.get('coverImage'))
+    cover_css += '@media(min-width:820px){' + ''.join('.featured-hero .cover-art--'+b['slug']+',.book-sidebar .cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b.get('coverThumbnail')) + '}' 
     css += '\n' + cover_css
     single_css = css
     for name, image in covers.items():
-        single_css = single_css.replace('covers/'+name, 'data:'+('image/png' if name.endswith('.png') else 'image/jpeg')+';base64,'+base64.b64encode(image).decode('ascii'))
+        single_css = single_css.replace('covers/'+name, 'data:'+cover_mime(name)+';base64,'+base64.b64encode(image).decode('ascii'))
     # Keep HTML bytes stable so a PWA update can migrate downloaded chapters.
     # The standalone preview always uses the original app source below.
     release_app = app
