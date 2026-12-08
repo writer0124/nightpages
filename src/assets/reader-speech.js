@@ -15,37 +15,88 @@
   }
   function chunksFrom(body) {
     var blocks = Array.prototype.slice.call(body.querySelectorAll('p, h2, h3, h4, li, blockquote'));
-    var chunks = [];
+    var chunks = [], paragraphs = [];
     blocks.forEach(function (block) {
       if (block.closest && block.closest('[hidden], [aria-hidden="true"], nav, button, select, [data-speech]')) return;
       if ((block.tagName === 'BLOCKQUOTE' || block.tagName === 'LI') && block.querySelector('p, li')) return;
       var text = (typeof block.innerText === 'string' ? block.innerText : block.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text) return;
+      var paragraph = {block: block, text: text, start: chunks.length, number: paragraphs.length + 1};
+      paragraphs.push(paragraph);
       var part = [], count = 0;
       Array.from(text).forEach(function (character) {
         part.push(character); count += 1;
         if (count >= 140 || (count >= 36 && /[。！？!?；;]/.test(character))) {
-          chunks.push(part.join('').trim()); part = []; count = 0;
+          chunks.push({text: part.join('').trim(), paragraph: paragraph}); part = []; count = 0;
         }
       });
-      if (part.length) chunks.push(part.join('').trim());
+      if (part.length) chunks.push({text: part.join('').trim(), paragraph: paragraph});
     });
-    return chunks.filter(Boolean);
+    return {chunks: chunks, paragraphs: paragraphs};
   }
 
   function destroy() {
     if (active) { active.destroy(); active = null; }
   }
   function mount(body, controls, options) {
+    if (active && active.body === body && active.controls === controls) { active.showSettings(); return; }
     destroy();
     if (!body || !controls || (body.closest && body.closest('[hidden], .age-gate'))) return;
     options = options || {};
     var doc = controls.ownerDocument || root.document;
     var synth = root.speechSynthesis;
     var supported = !!(synth && typeof synth.getVoices === 'function' && typeof root.SpeechSynthesisUtterance === 'function');
-    var nodes = {}, removers = [], voices = [], chunks = chunksFrom(body);
+    var nodes = {}, removers = [], voices = [], content = chunksFrom(body), chunks = content.chunks;
     var state = 'idle', index = 0, generation = 0, utterance = null, disposed = false, completed = false;
-    ['play', 'pause', 'stop', 'rate', 'voice', 'status', 'retry'].forEach(function (name) {
+    var hasStarted = false, highlighted = null, heard = new Set(), pickerReturn = null, observer = null, pendingSeek = null;
+    ['play', 'pause', 'stop', 'rate', 'voice', 'status', 'retry', 'settings', 'toolbar', 'toggle', 'choose', 'exit', 'picker', 'paragraph', 'seek', 'picker-close', 'initial-paragraph', 'initial-seek', 'position'].forEach(function (name) {
       nodes[name] = controls.querySelector('[data-speech="' + name + '"]');
+    });
+    function focus(node) { if (node && node.focus) node.focus({preventScroll: true}); }
+    function entry() { return doc.querySelector ? doc.querySelector('[data-action="speech-open"]') : null; }
+    function highlight(block) {
+      if (highlighted && highlighted.classList) highlighted.classList.remove('speech-current');
+      highlighted = block;
+      if (highlighted && highlighted.classList) highlighted.classList.add('speech-current');
+    }
+    function revealParagraph(block) {
+      if (!block || !block.getBoundingClientRect || !root.scrollTo) return;
+      var progress = root.NightPagesProgress;
+      if (progress) progress.suspendLayout();
+      var header = doc.querySelector('.site-header');
+      var offset = header ? header.getBoundingClientRect().height + 16 : 16;
+      var oldBehavior = doc.documentElement.style.scrollBehavior;
+      doc.documentElement.style.scrollBehavior = 'auto';
+      // Explicit seek only: instant positioning also respects reduced-motion preferences.
+      root.scrollTo(0, Math.max(0, root.scrollY + block.getBoundingClientRect().top - offset));
+      doc.documentElement.style.scrollBehavior = oldBehavior;
+      if (progress) {
+        var resume = function () { progress.resumeLayout(null); };
+        if (root.requestAnimationFrame) root.requestAnimationFrame(function () { root.requestAnimationFrame(resume); });
+        else resume();
+      }
+    }
+    function reserveSpace() {
+      if (doc.body && doc.body.style) doc.body.style.setProperty('--speech-space', nodes.toolbar && !nodes.toolbar.hidden ? Math.ceil(nodes.toolbar.getBoundingClientRect().height + 32) + 'px' : '0px');
+    }
+    function hideToolbar() {
+      if (nodes.toolbar) {
+        if (nodes.toolbar.contains && nodes.toolbar.contains(doc.activeElement)) focus(entry());
+        nodes.toolbar.hidden = true;
+      }
+      if (nodes.picker) nodes.picker.hidden = true;
+      if (nodes.choose) nodes.choose.setAttribute('aria-expanded', 'false');
+      hasStarted = false; highlight(null); reserveSpace();
+    }
+    [nodes.paragraph, nodes['initial-paragraph']].forEach(function (select) {
+      if (!select) return;
+      content.paragraphs.forEach(function (paragraph) {
+        var option = doc.createElement('option');
+        option.value = String(paragraph.number - 1);
+        option.textContent = '第 ' + paragraph.number + ' 段 · ' + Array.from(paragraph.text).slice(0, 28).join('') + (Array.from(paragraph.text).length > 28 ? '…' : '');
+        select.appendChild(option);
+      });
+      select.value = '0';
     });
     function listen(target, type, handler) {
       if (!target || !target.addEventListener) return;
@@ -67,6 +118,14 @@
       if (nodes.voice) nodes.voice.disabled = !available;
       if (nodes.rate) nodes.rate.disabled = !available;
       if (nodes.retry) nodes.retry.disabled = false;
+      ['seek', 'initial-seek', 'paragraph', 'initial-paragraph'].forEach(function (name) { if (nodes[name]) nodes[name].disabled = !available; });
+      if (nodes.toggle) {
+        nodes.toggle.disabled = state !== 'playing' && state !== 'paused';
+        nodes.toggle.textContent = state === 'playing' ? '暫停' : '繼續';
+      }
+      if (nodes.toolbar) nodes.toolbar.hidden = !hasStarted;
+      if (nodes.position && chunks[index]) nodes.position.textContent = '第 ' + chunks[index].paragraph.number + '／' + content.paragraphs.length + ' 段';
+      reserveSpace();
     }
     function cancel() {
       generation += 1;
@@ -96,7 +155,8 @@
         if (voices.length) nodes.voice.value = voices.some(function (voice) { return voice.voiceURI === previous; }) ? previous : voices[0].voiceURI;
       }
       if (!supported || !voices.length || !chunks.length) {
-        cancel(); state = 'unavailable';
+        cancel(); state = 'unavailable'; hideToolbar();
+        if (nodes.settings) nodes.settings.hidden = false;
         status(!supported ? '這個瀏覽器未支援章節朗讀。請使用支援語音朗讀的瀏覽器。' : !chunks.length ? '本章沒有可朗讀的正文。' : '未找到本機中文語音。請先在裝置設定下載中文語音，再按「重新偵測語音」。');
       } else if (state === 'unavailable' || state === 'idle') {
         state = 'idle'; status('使用裝置上的本機中文語音。按「朗讀本章」開始。');
@@ -110,8 +170,10 @@
     function speakChunk() {
       if (disposed || state !== 'playing') return;
       if (index >= chunks.length) {
-        utterance = null; state = 'ended'; status('本章朗讀完畢。可選擇下一章，再按朗讀。'); update();
-        if (!completed) {
+        utterance = null; state = 'ended'; hideToolbar();
+        if (nodes.settings) nodes.settings.hidden = false;
+        status('本章朗讀完畢。可選擇下一章，再按朗讀。'); update();
+        if (!completed && heard.size === chunks.length) {
           completed = true;
           if (typeof options.onComplete === 'function') { try { options.onComplete(); } catch (_) {} }
         }
@@ -122,16 +184,23 @@
       if (!chinese(voice)) { refreshVoices(); return; }
       var token = generation;
       var started = false;
-      var current = new root.SpeechSynthesisUtterance(chunks[index]);
+      var current = new root.SpeechSynthesisUtterance(chunks[index].text);
       utterance = current;
       current.voice = voice; current.lang = voice.lang; current.rate = rate(); current.pitch = 1; current.volume = 1;
       current.onstart = function () {
-        if (disposed || token !== generation || state !== 'playing') return;
+        if (disposed || token !== generation || state !== 'playing' || utterance !== current) return;
         started = true;
-        status('正在朗讀 · ' + (index + 1) + '／' + chunks.length + ' 段');
+        var firstStart = !hasStarted;
+        hasStarted = true;
+        var settingsFocused = nodes.settings && nodes.settings.contains && nodes.settings.contains(doc.activeElement);
+        if (nodes.settings && firstStart) nodes.settings.hidden = true;
+        highlight(chunks[index].paragraph.block); update();
+        if (settingsFocused && firstStart) focus(nodes.toggle);
+        if (pendingSeek) { var selected = pendingSeek; pendingSeek = null; revealParagraph(selected); }
+        status('正在朗讀 · 第 ' + chunks[index].paragraph.number + '／' + content.paragraphs.length + ' 段');
       };
       current.onend = function () {
-        if (disposed || token !== generation || state !== 'playing') return;
+        if (disposed || token !== generation || state !== 'playing' || utterance !== current) return;
         // Some installed engines report an end without ever starting speech.
         // Do not skip the sentence or mark a chapter read for that failure.
         if (!started) {
@@ -139,10 +208,10 @@
           status('語音未能開始朗讀。請選擇另一個本機中文語音，再按「繼續朗讀」。'); update(); return;
         }
         current.onstart = current.onend = current.onerror = null;
-        utterance = null; index += 1; speakChunk();
+        heard.add(index); utterance = null; index += 1; speakChunk();
       };
       current.onerror = function () {
-        if (disposed || token !== generation || state !== 'playing') return;
+        if (disposed || token !== generation || state !== 'playing' || utterance !== current) return;
         cancel(); state = 'paused'; status('朗讀中斷。可按「繼續朗讀」重試本句，或重新偵測本機語音。'); update();
       };
       try { synth.speak(current); }
@@ -151,22 +220,49 @@
     function play() {
       if (disposed || state === 'playing') return;
       if (!supported || !voices.length || !chunks.length) { refreshVoices(); return; }
-      if (state === 'ended') { index = 0; completed = false; }
+      if (state === 'ended') { index = 0; completed = false; heard.clear(); }
       cancel(); state = 'playing'; update();
-      status('準備朗讀 · ' + (index + 1) + '／' + chunks.length + ' 段'); speakChunk();
+      status('準備朗讀 · 第 ' + chunks[index].paragraph.number + '／' + content.paragraphs.length + ' 段'); speakChunk();
     }
     function pause(message) {
       if (state !== 'playing') return;
       cancel(); state = 'paused'; status(message || '已暫停，繼續時會從本句開始。'); update();
     }
     function stop() {
-      cancel(); index = 0; completed = false; state = voices.length ? 'idle' : 'unavailable';
+      cancel(); index = 0; completed = false; pendingSeek = null; heard.clear(); hideToolbar(); state = voices.length ? 'idle' : 'unavailable';
+      if (nodes.settings) nodes.settings.hidden = false;
       status('已停止。再次朗讀會從本章開頭開始。'); update();
+    }
+    function seek(select) {
+      var paragraph = content.paragraphs[Number(select && select.value)];
+      if (!paragraph || disposed || !supported || !voices.length) return;
+      cancel(); index = paragraph.start; state = 'paused'; pendingSeek = paragraph.block;
+      if (nodes.picker) nodes.picker.hidden = true;
+      if (nodes.choose) nodes.choose.setAttribute('aria-expanded', 'false');
+      if (hasStarted) focus(nodes.choose);
+      play();
     }
     listen(nodes.play, 'click', play);
     listen(nodes.pause, 'click', function () { pause(); });
     listen(nodes.stop, 'click', stop);
     listen(nodes.retry, 'click', refreshVoices);
+    listen(nodes.toggle, 'click', function () { if (state === 'playing') pause(); else play(); });
+    listen(nodes.choose, 'click', function () {
+      if (!nodes.picker) return;
+      pickerReturn = nodes.choose; nodes.picker.hidden = false;
+      nodes.choose.setAttribute('aria-expanded', 'true');
+      if (nodes.paragraph && chunks[index]) nodes.paragraph.value = String(chunks[index].paragraph.number - 1);
+      reserveSpace(); focus(nodes.paragraph);
+    });
+    function closePicker() { if (nodes.picker) nodes.picker.hidden = true; if (nodes.choose) nodes.choose.setAttribute('aria-expanded', 'false'); reserveSpace(); focus(pickerReturn); }
+    listen(nodes['picker-close'], 'click', closePicker);
+    listen(nodes.seek, 'click', function () { seek(nodes.paragraph); });
+    listen(nodes['initial-seek'], 'click', function () { seek(nodes['initial-paragraph']); });
+    listen(nodes.picker, 'keydown', function (event) { if (event.key === 'Escape') { event.preventDefault(); closePicker(); } });
+    listen(nodes.exit, 'click', function () {
+      stop(); destroy(); controls.hidden = true;
+      var button = entry(); if (button) button.setAttribute('aria-expanded', 'false'); focus(button);
+    });
     [nodes.rate, nodes.voice].forEach(function (node) {
       listen(node, 'change', function () { pause('設定已更新。按「繼續朗讀」從本句開始。'); });
     });
@@ -175,9 +271,15 @@
       if (doc.visibilityState === 'hidden' || doc.hidden) pause('已暫停。返回頁面後按「繼續朗讀」，會從本句開始。');
     });
     listen(root, 'pagehide', function () { pause(); });
-    active = {destroy: function () {
+    listen(root, 'resize', reserveSpace);
+    if (root.ResizeObserver && nodes.toolbar) { observer = new root.ResizeObserver(reserveSpace); observer.observe(nodes.toolbar); }
+    active = {body: body, controls: controls, showSettings: function () { if (nodes.settings) nodes.settings.hidden = false; }, destroy: function () {
       if (disposed) return;
-      disposed = true; cancel(); removers.forEach(function (remove) { remove(); });
+      disposed = true; cancel(); hideToolbar(); if (observer) observer.disconnect();
+      if (nodes.settings) nodes.settings.hidden = false;
+      controls.hidden = true;
+      var button = entry(); if (button) button.setAttribute('aria-expanded', 'false');
+      removers.forEach(function (remove) { remove(); });
     }};
     refreshVoices();
   }

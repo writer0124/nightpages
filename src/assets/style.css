@@ -1134,7 +1134,7 @@ html[data-js="true"] .js-only:not([hidden]) { display: inline-flex !important; }
 .reading-state-status, .offline-status { font-size: .875rem; color: var(--ink-muted); overflow-wrap: anywhere; }
 .offline-controls { margin-top: 1.75rem; }
 .reading-tools { margin: .5rem 0; }
-.speech-controls { margin: 1rem 0 1.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.speech-settings { margin: 1rem 0 1.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .speech-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 .speech-row + .speech-row { margin-top: .75rem; }
 .speech-row label { display: flex; flex: 1; min-width: 0; align-items: center; gap: .4rem; }
@@ -1207,3 +1207,17 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 .home-age-controls .btn { min-height: 44px; white-space: normal; }
 .chapter-age-heading { padding: 1.5rem 0 .5rem; list-style: none; }
 .chapter-age-heading h3 { margin: 0; font: inherit; color: var(--ink-secondary); }
+
+/* Local speech controls occupy space only after a confirmed start. */
+body { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--speech-space, 0px)); }
+.speech-toolbar { position: fixed; z-index: 80; bottom: calc(.75rem + env(safe-area-inset-bottom, 0px)); left: max(.75rem, env(safe-area-inset-left, 0px)); right: max(.75rem, env(safe-area-inset-right, 0px)); width: auto; max-width: 46rem; margin-inline: auto; padding: .65rem; background: var(--surface-elevated); color: var(--ink); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: 0 4px 24px #0003; max-height: calc(100vh - 2rem - env(safe-area-inset-bottom, 0px)); max-height: calc(100dvh - 2rem - env(safe-area-inset-bottom, 0px)); overflow-y: auto; }
+.speech-toolbar-row { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.speech-toolbar button, .speech-picker select { min-height: 44px; }
+.speech-position { flex: 1 1 100%; font-size: .875rem; color: var(--ink-secondary); }
+.speech-toolbar-row button { flex: 1 1 auto; }
+.speech-picker { padding-top: .75rem; margin-top: .65rem; border-top: 1px solid var(--border-strong); }
+.speech-picker label { display: block; }
+.speech-picker select { display: block; width: 100%; min-width: 0; max-width: 100%; font-size: max(1rem, 16px); background: var(--bg); color: var(--ink); margin: .4rem 0 .7rem; }
+.reader-body .speech-current { background: var(--accent-soft); outline: 1px solid var(--border-strong); outline-offset: 4px; border-radius: 2px; }
+.speech-toolbar [hidden], .speech-controls[hidden], .speech-settings[hidden], .speech-toolbar[hidden] { display: none !important; }
+@media (min-width: 560px) { .speech-position { flex: 1; } }

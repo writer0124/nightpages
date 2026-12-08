@@ -232,7 +232,7 @@
 
     if (action === 'copy-link') copyLink();
     if(action === 'speech-open'){var panel=document.querySelector('.speech-controls'),body=document.querySelector('.reader-body');if(panel && body && window.NightPagesSpeech){panel.hidden=false;button.setAttribute('aria-expanded','true');window.NightPagesSpeech.mount(body,panel,{onComplete:function(){if(window.NightPagesProgress)window.NightPagesProgress.completeAudio();}});}}
-    if(action === 'speech-close'){if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();var panel=document.querySelector('.speech-controls');if(panel)panel.hidden=true;var entry=document.querySelector('[data-action="speech-open"]');if(entry){entry.setAttribute('aria-expanded','false');entry.focus();}}
+    if(action === 'speech-close'){if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();var panel=document.querySelector('.speech-controls');if(panel)panel.hidden=true;var entry=document.querySelector('[data-action="speech-open"]');if(entry){entry.setAttribute('aria-expanded','false');entry.focus({preventScroll:true});}}
     if (action === 'show-age') { promptVisible = true; renderAgePage({focus:true}); window.scrollTo(0,0); }
     if (action === 'confirm-age') { changeAge(true); promptVisible = false; renderAgePage({focus:true}); window.scrollTo(0,0); }
     if (action === 'hide-age' || action === 'decline-age') {
