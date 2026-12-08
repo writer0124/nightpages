@@ -62,7 +62,7 @@ def verify(root=ROOT,base_path='nightpages'):
             for frame in ('default','unlocked','prompt'):
                 if frame in page:parser.feed(page[frame]['header']+page[frame]['body'])
         source_records[path.relative_to(output).as_posix()]=(parser,page)
-    covers={b['coverImage'] for b in data['books'] if b.get('coverImage')}
+    covers={name for b in data['books'] for name in build.cover_files(b)}
     require({p.name for p in (output/'assets/covers').iterdir()}==covers,'Missing or extra release cover')
     for name in covers:require((output/'assets/covers'/name).read_bytes()==(root/'src/covers'/name).read_bytes(),'Cover bytes differ')
     discussion_pages=0;discussion_links=0
@@ -114,7 +114,7 @@ def verify(root=ROOT,base_path='nightpages'):
         require(not name.startswith('/') and '..' not in Path(name).parts,'Unsafe worker resource')
         require((output/name).is_file() and hashlib.sha256((output/name).read_bytes()).hexdigest()==digest,'Worker digest mismatch: '+name)
     for b in data['books']:
-        expected_book={'books/'+b['slug']+'/index.html'}|{'books/'+b['slug']+'/'+ch['slug']+'/index.html' for ch in b['chapters']}|({'assets/covers/'+b['coverImage']} if b.get('coverImage') else set())
+        expected_book={'books/'+b['slug']+'/index.html'}|{'books/'+b['slug']+'/'+ch['slug']+'/index.html' for ch in b['chapters']}|{'assets/covers/'+name for name in build.cover_files(b)}
         require(set(config['books'][b['slug']])==expected_book,'Worker book list differs from eligible chapters')
     css=(output/'assets/style.css').read_text(encoding='utf-8');css_links=re.findall(r'url\([\"\']?([^\"\')]+)',css)
     checked=0
@@ -160,7 +160,7 @@ def verify(root=ROOT,base_path='nightpages'):
             requests['/'+base_path+build.url(b,b['firstChapter'])]=200
         for path,status in requests.items():
             conn.request('GET',path);res=conn.getresponse();require(res.status==status,'HTTP status mismatch: '+path);res.read();http_checks+=1
-        for filename,mime in [('manifest.webmanifest','application/manifest+json'),('assets/app.js','application/javascript')]+[('assets/covers/'+name,'image/png' if name.endswith('.png') else 'image/jpeg') for name in covers]:
+        for filename,mime in [('manifest.webmanifest','application/manifest+json'),('assets/app.js','application/javascript')]+[('assets/covers/'+name,build.cover_mime(name)) for name in covers]:
             conn.request('GET','/'+base_path+'/'+filename);res=conn.getresponse();require(res.status==200 and res.getheader('Content-Type','').split(';')[0]==mime,'Asset MIME mismatch');res.read();http_checks+=1
     finally:server.shutdown();server.server_close();thread.join()
     return dict(books=len(data['books']),chapters=sum(b['chapterCount'] for b in data['books']),ordinaryReadableBooks=len(safe['books']),ordinaryReadableChapters=sum(b['chapterCount'] for b in safe['books']),covers=len(covers),discussionPages=discussion_pages,discussionLinks=discussion_links,linksChecked=checked,httpChecks=http_checks,basePath='/'+base_path+'/')
