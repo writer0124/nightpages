@@ -1202,3 +1202,8 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
   .book-layout { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); }
   .book-sidebar { position: static; }
 }
+
+.home-age-controls { margin-top: 1.5rem; }
+.home-age-controls .btn { min-height: 44px; white-space: normal; }
+.chapter-age-heading { padding: 1.5rem 0 .5rem; list-style: none; }
+.chapter-age-heading h3 { margin: 0; font: inherit; color: var(--ink-secondary); }
