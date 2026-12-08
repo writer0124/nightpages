@@ -12,7 +12,8 @@
   "coverTone": "indigo",
   "coverEmblem": "歸",
   "synopsis": "短篇全文，保留原文六節。",
-  "coverImage": "going-home.png",
+  "coverImage": "going-home.webp",
+  "coverThumbnail": "going-home-small.webp",
   "coverAlt": "《各自回家》封面",
   "discussionLinks": {
     "facebook": "https://www.facebook.com/share/p/1H7vbk9doA/",
