@@ -49,7 +49,7 @@
     var nodes = {}, removers = [], voices = [], content = chunksFrom(body), chunks = content.chunks;
     var state = 'idle', index = 0, generation = 0, utterance = null, disposed = false, completed = false;
     var hasStarted = false, highlighted = null, heard = new Set(), pickerReturn = null, observer = null, pendingSeek = null;
-    ['play', 'pause', 'stop', 'rate', 'voice', 'status', 'retry', 'settings', 'toolbar', 'toggle', 'choose', 'exit', 'picker', 'paragraph', 'seek', 'picker-close', 'initial-paragraph', 'initial-seek', 'position'].forEach(function (name) {
+    ['play', 'pause', 'stop', 'rate', 'toolbar-rate', 'voice', 'status', 'retry', 'settings', 'toolbar', 'toggle', 'choose', 'exit', 'picker', 'paragraph', 'seek', 'picker-close', 'initial-paragraph', 'initial-seek', 'position'].forEach(function (name) {
       nodes[name] = controls.querySelector('[data-speech="' + name + '"]');
     });
     function focus(node) { if (node && node.focus) node.focus({preventScroll: true}); }
@@ -117,6 +117,7 @@
       if (nodes.stop) nodes.stop.disabled = state !== 'playing' && state !== 'paused';
       if (nodes.voice) nodes.voice.disabled = !available;
       if (nodes.rate) nodes.rate.disabled = !available;
+      if (nodes['toolbar-rate']) nodes['toolbar-rate'].disabled = !available;
       if (nodes.retry) nodes.retry.disabled = false;
       ['seek', 'initial-seek', 'paragraph', 'initial-paragraph'].forEach(function (name) { if (nodes[name]) nodes[name].disabled = !available; });
       if (nodes.toggle) {
@@ -263,9 +264,16 @@
       stop(); destroy(); controls.hidden = true;
       var button = entry(); if (button) button.setAttribute('aria-expanded', 'false'); focus(button);
     });
-    [nodes.rate, nodes.voice].forEach(function (node) {
-      listen(node, 'change', function () { pause('設定已更新。按「繼續朗讀」從本句開始。'); });
+    [nodes.rate, nodes['toolbar-rate']].forEach(function (node) {
+      listen(node, 'change', function () {
+        var value = Number(node.value);
+        value = RATES.indexOf(value) >= 0 ? value : 1;
+        if (nodes.rate) nodes.rate.value = String(value);
+        if (nodes['toolbar-rate']) nodes['toolbar-rate'].value = String(value);
+        if (state === 'playing') { cancel(); speakChunk(); }
+      });
     });
+    listen(nodes.voice, 'change', function () { pause('設定已更新。按「繼續朗讀」從本句開始。'); });
     listen(synth, 'voiceschanged', refreshVoices);
     listen(doc, 'visibilitychange', function () {
       if (doc.visibilityState === 'hidden' || doc.hidden) pause('已暫停。返回頁面後按「繼續朗讀」，會從本句開始。');
