@@ -47,7 +47,7 @@
     var synth = root.speechSynthesis;
     var supported = !!(synth && typeof synth.getVoices === 'function' && typeof root.SpeechSynthesisUtterance === 'function');
     var nodes = {}, removers = [], voices = [], content = chunksFrom(body), chunks = content.chunks;
-    var state = 'idle', index = 0, generation = 0, utterance = null, disposed = false, completed = false;
+    var state = 'idle', index = 0, generation = 0, queue = [], disposed = false, completed = false;
     var hasStarted = false, highlighted = null, heard = new Set(), pickerReturn = null, observer = null, pendingSeek = null;
     ['play', 'pause', 'stop', 'rate', 'toolbar-rate', 'voice', 'status', 'retry', 'settings', 'toolbar', 'toggle', 'choose', 'exit', 'picker', 'paragraph', 'seek', 'picker-close', 'initial-paragraph', 'initial-seek', 'position'].forEach(function (name) {
       nodes[name] = controls.querySelector('[data-speech="' + name + '"]');
@@ -130,9 +130,9 @@
     }
     function cancel() {
       generation += 1;
-      if (utterance && supported) {
-        var old = utterance; utterance = null;
-        old.onend = old.onerror = old.onstart = null;
+      if (queue.length && supported) {
+        queue.forEach(function (item) { item.onend = item.onerror = item.onstart = null; });
+        queue.length = 0;
         try { synth.cancel(); } catch (_) {}
       }
     }
@@ -168,10 +168,11 @@
       var value = Number(nodes.rate ? nodes.rate.value : 1);
       return RATES.indexOf(value) >= 0 ? value : 1;
     }
+    function background() { return doc.visibilityState === 'hidden' || doc.hidden; }
     function speakChunk() {
       if (disposed || state !== 'playing') return;
       if (index >= chunks.length) {
-        utterance = null; state = 'ended'; hideToolbar();
+        state = 'ended'; hideToolbar();
         if (nodes.settings) nodes.settings.hidden = false;
         status('本章朗讀完畢。可選擇下一章，再按朗讀。'); update();
         if (!completed && heard.size === chunks.length) {
@@ -183,13 +184,21 @@
       var voice = selectedVoice();
       // Voice lists can change after the user presses play. Never use a remote/default fallback.
       if (!chinese(voice)) { refreshVoices(); return; }
+      // Give the native queue a short runway when background JS callbacks are delayed.
+      // index always refers to the first unfinished sentence, never the last queued one.
+      var limit = background() ? 6 : 1;
+      while (state === 'playing' && queue.length < limit && index + queue.length < chunks.length) {
+        enqueue(voice, chunks[index + queue.length]);
+      }
+    }
+    function enqueue(voice, chunk) {
       var token = generation;
       var started = false;
-      var current = new root.SpeechSynthesisUtterance(chunks[index].text);
-      utterance = current;
+      var current = new root.SpeechSynthesisUtterance(chunk.text);
+      queue.push(current);
       current.voice = voice; current.lang = voice.lang; current.rate = rate(); current.pitch = 1; current.volume = 1;
       current.onstart = function () {
-        if (disposed || token !== generation || state !== 'playing' || utterance !== current) return;
+        if (disposed || token !== generation || state !== 'playing' || queue[0] !== current) return;
         started = true;
         var firstStart = !hasStarted;
         hasStarted = true;
@@ -201,7 +210,7 @@
         status('正在朗讀 · 第 ' + chunks[index].paragraph.number + '／' + content.paragraphs.length + ' 段');
       };
       current.onend = function () {
-        if (disposed || token !== generation || state !== 'playing' || utterance !== current) return;
+        if (disposed || token !== generation || state !== 'playing' || queue[0] !== current) return;
         // Some installed engines report an end without ever starting speech.
         // Do not skip the sentence or mark a chapter read for that failure.
         if (!started) {
@@ -209,10 +218,10 @@
           status('語音未能開始朗讀。請選擇另一個本機中文語音，再按「繼續朗讀」。'); update(); return;
         }
         current.onstart = current.onend = current.onerror = null;
-        heard.add(index); utterance = null; index += 1; speakChunk();
+        heard.add(index); queue.shift(); index += 1; speakChunk();
       };
       current.onerror = function () {
-        if (disposed || token !== generation || state !== 'playing' || utterance !== current) return;
+        if (disposed || token !== generation || state !== 'playing' || queue.indexOf(current) < 0) return;
         cancel(); state = 'paused'; status('朗讀中斷。可按「繼續朗讀」重試本句，或重新偵測本機語音。'); update();
       };
       try { synth.speak(current); }
@@ -223,6 +232,7 @@
       if (!supported || !voices.length || !chunks.length) { refreshVoices(); return; }
       if (state === 'ended') { index = 0; completed = false; heard.clear(); }
       cancel(); state = 'playing'; update();
+      if (synth.paused && synth.resume) { try { synth.resume(); } catch (_) {} }
       status('準備朗讀 · 第 ' + chunks[index].paragraph.number + '／' + content.paragraphs.length + ' 段'); speakChunk();
     }
     function pause(message) {
@@ -276,7 +286,17 @@
     listen(nodes.voice, 'change', function () { pause('設定已更新。按「繼續朗讀」從本句開始。'); });
     listen(synth, 'voiceschanged', refreshVoices);
     listen(doc, 'visibilitychange', function () {
-      if (doc.visibilityState === 'hidden' || doc.hidden) pause('已暫停。返回頁面後按「繼續朗讀」，會從本句開始。');
+      if (state !== 'playing') return;
+      if (background()) { speakChunk(); return; }
+      // Some systems drop or pause speech without sending an error. Let pending
+      // speech events arrive first, then offer a one-tap retry at the same sentence.
+      var token = generation;
+      root.setTimeout(function () {
+        if (disposed || token !== generation || state !== 'playing' || background()) return;
+        if (synth.paused || (synth.speaking === false && synth.pending === false)) {
+          pause('裝置中斷了朗讀。按「繼續」可從本句重新開始。');
+        }
+      }, 400);
     });
     listen(root, 'pagehide', function () { pause(); });
     listen(root, 'resize', reserveSpace);
