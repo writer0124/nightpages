@@ -200,7 +200,7 @@ def discussion_links(meta, path):
         elif platform == 'instagram':
             post = bool(re.fullmatch(r'/(?:[A-Za-z0-9_.]+/)?(?:p|reel)/[A-Za-z0-9_-]+/?', route))
         elif platform == 'threads':
-            post = bool(re.fullmatch(r'/@[^/]+/post/[A-Za-z0-9_-]+/?', route))
+            post = bool(re.fullmatch(r'/(?:@[^/]+/post|share)/[A-Za-z0-9_-]+/?', route))
         else:
             post = bool(re.fullmatch(r'/[A-Za-z0-9_]{1,15}/status/[0-9]+/?', route))
         if not post:
