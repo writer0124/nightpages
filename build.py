@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
 # Public collection endpoint only; set to '' to disable analytics in release builds.
 GOATCOUNTER_ENDPOINT = 'https://nightpages.goatcounter.com/count'
+PUBLIC_BASE = 'https://writer0124.github.io/nightpages/'
+GOOGLE_SITE_VERIFICATION = 'PupxfJ6mz4_U9iswxZ7aCRflDXUJoY14dTs2KU96EEQ'
 RESERVED = {'con', 'prn', 'aux', 'nul'} | {f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10)}
 
 
@@ -648,6 +650,31 @@ def convert_links(fragment, route, single=False):
     return re.sub(r'((?:href|value|src)=")(/[^"<>]*)(")', replace, fragment)
 
 
+def add_search_metadata(outputs, data):
+    # Match existing internal links and keep downloaded book HTML unchanged.
+    books = projection(data, ordinary=True)['books']
+    locations = [PUBLIC_BASE]
+    for book in books:
+        for chapter in [None, *book['chapters']]:
+            path = url(book, chapter).lstrip('/') + 'index.html'
+            if path not in outputs:
+                raise ValueError(f'Missing sitemap target: {path}')
+            locations.append(PUBLIC_BASE + path)
+    outputs['sitemap.xml'] = '\n'.join([
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        *(f'  <url><loc>{esc(loc)}</loc></url>' for loc in locations),
+        '</urlset>', ''
+    ])
+    site = data['site']
+    titles = '、'.join('《' + book['title'] + '》' for book in books[:6])
+    description = f"{site['title']}收錄{site['subtitle']}。線上閱讀{titles}，查看各部作品的目錄與最新章節。"
+    head = (f'<link rel="canonical" href="{esc(PUBLIC_BASE)}">'
+            f'<meta name="description" content="{esc(description)}">'
+            f'<meta name="google-site-verification" content="{esc(GOOGLE_SITE_VERIFICATION)}">')
+    outputs['index.html'] = outputs['index.html'].replace('</head>', head + '</head>', 1)
+
+
 def add_service_worker(outputs, data, root, release):
     template=(root/'src/service-worker.js').read_text(encoding='utf-8')
     digests={name:hashlib.sha256(value if isinstance(value,bytes) else value.encode('utf-8')).hexdigest() for name,value in outputs.items() if not name.startswith('.')}
@@ -699,6 +726,8 @@ def build(root=ROOT, release=False, single_file=None, private_content=None):
     outputs.update({f'icons/icon-{n}.png':(root/f'src/icons/icon-{n}.png').read_bytes() for n in (180,192,512)})
     outputs['manifest.webmanifest'] = json.dumps({'id':'./','name':'夜行紙頁','short_name':'夜行紙頁','lang':'zh-Hant','start_url':'./index.html','scope':'./','display':'standalone','background_color':'#FAF9F6','theme_color':'#213145','icons':[{'src':f'icons/icon-{n}.png','sizes':f'{n}x{n}','type':'image/png','purpose':'any'} for n in (192,512)]},ensure_ascii=False)
     outputs['offline.html'] = '<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><base href="__APP_BASE__"><meta name="viewport" content="width=device-width,initial-scale=1"><title>尚未儲存此頁 — 夜行紙頁</title><link rel="stylesheet" href="assets/style.css"></head><body><main class="container"><h1>這一頁尚未儲存供離線閱讀</h1><p>連線後開啟作品，或先儲存整本作品。</p><a class="btn" href="index.html">返回書架</a></main></body></html>'
+    if release:
+        add_search_metadata(outputs, data)
     add_service_worker(outputs, data, root, release)
     outputs['.literary-build'] = 'Generated output only.\n'
     converted = {route: converted_record(record, route, True) for route, record in pages.items()}
