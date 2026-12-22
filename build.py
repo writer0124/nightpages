@@ -650,11 +650,32 @@ def convert_links(fragment, route, single=False):
     return re.sub(r'((?:href|value|src)=")(/[^"<>]*)(")', replace, fragment)
 
 
+def add_book_metadata(outputs, book):
+    path = url(book).lstrip('/') + 'index.html'
+    canonical = PUBLIC_BASE + path
+    title = book['title']
+    author = book['author']['penName']
+    blurb = book.get('storyBlurb') or book['synopsis']
+    description = f'《{title}》由{author}創作，於夜行紙頁線上閱讀。{blurb}'
+    info = {'@context': 'https://schema.org', '@type': 'Book',
+            'name': title, 'author': {'@type': 'Person', 'name': author},
+            'url': canonical, 'inLanguage': 'zh-Hant', 'description': blurb}
+    if book.get('coverImage'):
+        info['image'] = PUBLIC_BASE + 'assets/covers/' + book['coverImage']
+    payload = json.dumps(info, ensure_ascii=False).replace('<', '\\u003c')
+    head = (f'<link rel="canonical" href="{esc(canonical)}">'
+            f'<meta name="description" content="{esc(description)}">'
+            '<link rel="icon" href="../../icons/icon-192.png" type="image/png" sizes="192x192">'
+            f'<script type="application/ld+json">{payload}</script>')
+    outputs[path] = outputs[path].replace('</head>', head + '</head>', 1)
+
+
 def add_search_metadata(outputs, data):
-    # Match existing internal links and keep downloaded book HTML unchanged.
+    # Match internal links and leave chapter HTML unchanged for offline readers.
     books = projection(data, ordinary=True)['books']
     locations = [PUBLIC_BASE]
     for book in books:
+        add_book_metadata(outputs, book)
         for chapter in [None, *book['chapters']]:
             path = url(book, chapter).lstrip('/') + 'index.html'
             if path not in outputs:
@@ -669,7 +690,8 @@ def add_search_metadata(outputs, data):
     site = data['site']
     titles = '、'.join('《' + book['title'] + '》' for book in books[:6])
     description = f"{site['title']}收錄{site['subtitle']}。線上閱讀{titles}，查看各部作品的目錄與最新章節。"
-    head = (f'<link rel="canonical" href="{esc(PUBLIC_BASE)}">'
+    head = ('<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">'
+            f'<link rel="canonical" href="{esc(PUBLIC_BASE)}">'
             f'<meta name="description" content="{esc(description)}">'
             f'<meta name="google-site-verification" content="{esc(GOOGLE_SITE_VERIFICATION)}">')
     outputs['index.html'] = outputs['index.html'].replace('</head>', head + '</head>', 1)
@@ -692,12 +714,24 @@ def build(root=ROOT, release=False, single_file=None, private_content=None):
     root = Path(root).resolve()
     data = load_site_data(root, release, private_content)
     pages = make_pages(data)
+    logo = (root / 'nightpages.png').read_bytes()
+    # Keep the same masthead when the reader restores a different age state.
+    for frame in ('default', 'unlocked'):
+        home_header = pages['/'][frame]
+        home_header['header'] = a('/', '<img class="site-logo" src="/assets/nightpages.png" '
+                                  'width="2186" height="719" alt="' + esc(data['site']['title']) +
+                                  '"><span class="brand-sub">' + esc(data['site']['subtitle']) +
+                                  '</span>', 'brand-link')
     css = (root / 'src/assets/style.css').read_text(encoding='utf-8')
     app = (root / 'src/assets/app.js').read_text(encoding='utf-8')
     covers = {name:(root/'src/covers'/name).read_bytes() for b in data['books'] for name in cover_files(b)}
     cover_css = ''.join('.cover-art--'+b['slug']+'{background-image:url("covers/'+b.get('coverThumbnail',b['coverImage'])+'")}' for b in data['books'] if b.get('coverImage'))
     cover_css += '@media(min-width:820px){' + ''.join('.featured-hero .cover-art--'+b['slug']+',.book-sidebar .cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b.get('coverThumbnail')) + '}' 
     css += '\n' + cover_css
+    css += '''
+.site-logo { display:block; width:clamp(106px, 34vw, 148px); height:auto; }
+html[data-theme="dark"] .site-logo { filter:brightness(0) invert(.94); }
+'''
     single_css = css
     for name, image in covers.items():
         single_css = single_css.replace('covers/'+name, 'data:'+cover_mime(name)+';base64,'+base64.b64encode(image).decode('ascii'))
@@ -708,9 +742,14 @@ def build(root=ROOT, release=False, single_file=None, private_content=None):
         analytics = (root / 'src/assets/goatcounter.js').read_text(encoding='utf-8')
         release_app = analytics.replace('__GOATCOUNTER_ENDPOINT__', json.dumps(GOATCOUNTER_ENDPOINT)) + '\n' + app
     outputs = {'.nojekyll': '', 'assets/style.css': css, 'assets/app.js': release_app}
+    outputs['assets/nightpages.png'] = logo
     outputs.update({'assets/covers/'+name:image for name,image in covers.items()})
     def converted_record(record, route, single=False):
         result = {key: {**record[key], 'header': convert_links(record[key]['header'], route, single), 'body': convert_links(record[key]['body'], route, single)} for key in ('default', 'unlocked', 'prompt') if key in record}
+        if single and route == '/':
+            inline_logo = 'data:image/png;base64,' + base64.b64encode(logo).decode('ascii')
+            for key in ('default', 'unlocked'):
+                result[key]['header'] = result[key]['header'].replace('assets/nightpages.png', inline_logo)
         result['hasRestricted'] = record['hasRestricted']
         return result
     def json_script(identifier, value):
