@@ -490,7 +490,11 @@ def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=Fal
     ordinary_books = ordinary_data['books']
     restricted_books = [b for b in data['books'] if all(ch['ageRestricted'] for ch in b['chapters'])]
     books = ordinary_books + restricted_books
-    mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + (f'<p class="masthead-demo">{esc(site["demoNotice"])}</p>' if site['demoNotice'] else '') + '</section>'
+    notice = ('<p class="masthead-demo">Matters 網址已改為 '
+              '<a class="text-action" href="https://matters.icu/" target="_blank" rel="noopener noreferrer">matters.icu</a></p>')
+    if site['demoNotice']:
+        notice += f'<p class="masthead-demo">{esc(site["demoNotice"])}</p>'
+    mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + notice + '</section>'
     if not books and not restricted_teasers:
         return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">目前沒有已上架的作品。</p>' + follow_section(site)
     hero = '<div class="home-reading"><h1 class="hero-title" data-home-heading>作品書架</h1><section id="last-read-hero" class="featured-hero" aria-labelledby="last-read-heading" hidden></section>' + ''.join(home_reading_candidate(book) for book in ordinary_books) + '</div>'
