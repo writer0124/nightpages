@@ -284,7 +284,6 @@ def projection(data, ordinary=False):
         if chapters and (not ordinary or not book['ageRestricted']):
             books.append(summarize_book(book, chapters))
     books.sort(key=lambda b: (b['updatedTimestamp'], b['slug']), reverse=True)
-    books.sort(key=lambda b: not b['featured'])
     books.sort(key=lambda b: all(ch['ageRestricted'] for ch in b['chapters']))
     updates = [dict(book=b, chapter=ch) for b in books for ch in b['chapters']]
     updates.sort(key=lambda u: (u['chapter']['updatedTimestamp'], u['chapter']['order'], u['book']['slug']), reverse=True)
@@ -317,6 +316,104 @@ def private_overlay(root, private_content):
     return result
 
 
+def editorial_warning(source, message):
+    print(f'警告：{source} — {message}', file=sys.stderr)
+
+
+def flag(meta, key, source, default=False):
+    value = meta.get(key, default)
+    if type(value) is not bool:
+        editorial_warning(source, f'{key} 須為 true 或 false，已停用')
+        return False
+    return value
+
+
+def recommendation_config(raw):
+    source = 'data/authors.json site.recommendations'
+    if not isinstance(raw, dict):
+        editorial_warning(source, '設定須為物件，已停用')
+        raw = {'enabled': False}
+    enabled = flag(raw, 'enabled', source, True)
+    config = {}
+    for key, limit in [('hotPick', 1), ('editorPick', 1), ('newRelease', 2), ('mostRead', 1)]:
+        item = raw.get(key, {})
+        name = f'{source}.{key}'
+        if not isinstance(item, dict):
+            editorial_warning(name, '設定須為物件，已停用')
+            item = {'enabled': False}
+        active = flag(item, 'enabled', name, key != 'mostRead')
+        if key == 'mostRead' and active:
+            editorial_warning(name, '尚未支援閱讀統計推薦，保持停用')
+            active = False
+        count = item.get('maxBooks', limit)
+        if type(count) is not int or not 1 <= count <= limit:
+            editorial_warning(name, f'maxBooks 須為 1 至 {limit}，已停用')
+            active = False
+        config[key] = count if enabled and active else 0
+    new = raw.get('newRelease', {})
+    days = new.get('durationDays', 30) if isinstance(new, dict) else 30
+    if type(days) is not int or days < 1:
+        editorial_warning(source, 'durationDays 須為正整數，已停用 NEW')
+        days, config['newRelease'] = 30, 0
+    config['durationDays'] = days
+    return config
+
+
+def editorial_fields(meta, path):
+    fields = {key: flag(meta, key, path) for key in ('featured', 'editorPick', 'newEligible')}
+    for key in ('shelfBlurb', 'featuredLabel', 'featuredCategory', 'featuredQuote',
+                'featuredDescription', 'featuredTheme'):
+        value = meta.get(key, '')
+        if not isinstance(value, str):
+            editorial_warning(path, f'{key} 須為文字，已忽略')
+            value = ''
+        fields[key] = value.strip()
+    theme = fields['featuredTheme'] or 'warm-gold'
+    if theme not in ('warm-gold', 'cool-blue', 'soft-green'):
+        editorial_warning(path, '未知 featuredTheme，改用 warm-gold')
+        theme = 'warm-gold'
+    fields['featuredTheme'] = theme
+    date = meta.get('firstPublishedAt')
+    if fields['newEligible'] or 'firstPublishedAt' in meta:
+        try:
+            if not isinstance(date, str) or dt.date.fromisoformat(date).isoformat() != date:
+                raise ValueError
+        except ValueError:
+            editorial_warning(path, 'firstPublishedAt 須為有效 YYYY-MM-DD 日期，已停用 NEW')
+            fields['newEligible'] = False
+            date = None
+    fields['firstPublishedAt'] = date
+    return fields
+
+
+def assign_recommendations(books, config):
+    # Resolve once before the age-filtered projection. Never reorder the shelf.
+    eligible_books = []
+    for book in books:
+        book['badge'] = ''
+        if (not book['ageRestricted'] and not book['isDemo'] and book['chapters']
+                and not any(ch['ageRestricted'] or ch['isDemo'] or ch['privatePreview']
+                            for ch in book['chapters'])):
+            eligible_books.append(book)
+    for field, key in [('featured', 'hotPick'), ('editorPick', 'editorPick')]:
+        if not config[key]:
+            continue
+        choices = sorted((b for b in eligible_books if b[field]), key=lambda b: b['slug'])
+        if len(choices) > 1:
+            editorial_warning(field, '重複選取：' + ', '.join(b['slug'] for b in choices)
+                              + '，採用 ' + choices[0]['slug'])
+        if choices:
+            chosen = choices[0]
+            if chosen['badge']:
+                editorial_warning(chosen['slug'], '同時選取 featured 和 editorPick，保留 HOT PICK')
+            else:
+                chosen['badge'] = key
+    if config['newRelease']:
+        for book in eligible_books:
+            if not book['badge'] and book['newEligible'] and book['firstPublishedAt']:
+                book['badge'] = 'newRelease'  # Candidate only. The browser applies the HK date and quota.
+
+
 def load_site_data(root=ROOT, release=False, private_content=None):
     if release and private_content is not None:
         raise ValueError('--release 不接受私人內容；請分開建置公開輸出')
@@ -325,6 +422,7 @@ def load_site_data(root=ROOT, release=False, private_content=None):
     remaining=set(overlay)
     raw = json.loads((root / 'data/authors.json').read_text(encoding='utf-8'))
     site = {key: text_field(raw['site'], key, 'data/authors.json') for key in ('title', 'subtitle', 'intro')}
+    site['recommendations'] = recommendation_config(raw['site'].get('recommendations', {}))
     site['preview'] = not release
     site['demoNotice'] = ''
     site['followLinks'] = follow_links(raw['site'], 'data/authors.json')
@@ -360,7 +458,8 @@ def load_site_data(root=ROOT, release=False, private_content=None):
             fail(path, 'coverThumbnail', '縮圖必須同時設定 coverImage')
         if book['coverTone'] not in ('indigo', 'vermilion', 'ochre'):
             fail(path, 'coverTone', '只可用 indigo、vermilion、ochre')
-        book.update(slug=slug, author=author, featured=meta.get('featured') is True,
+        book.update(editorial_fields(meta, path))
+        book.update(slug=slug, author=author,
                     discussionLinks=discussion_links(meta, path), ageRestricted=bool_field(meta, 'ageRestricted', path), isDemo=meta.get('isDemo') is not False, demoLabel='示範內容（佔位文字）' if meta.get('isDemo') is not False else '')
         chapters, slugs, orders, numbers = [], set(), set(), set()
         public_count=0
@@ -416,6 +515,7 @@ def load_site_data(root=ROOT, release=False, private_content=None):
     for book in books:
         for ch in book['chapters']:
             ch['bodyHtml'] = md_to_html(ch.pop('_body'), ch['title'], ch['sectionHeadings'], linkmap)
+    assign_recommendations(books, site['recommendations'])
     return projection(dict(site=site, books=books))
 
 
@@ -455,26 +555,99 @@ def age_entry(toc=False):
 def restricted_shelf_teaser(teaser):
     # This record intentionally has no chapter, summary, timestamp, status or bio.
     title=esc(teaser['title'])
-    cover=(f'<div class="bookplate bookplate--image cover-art--{esc(teaser["slug"])}" role="img" aria-label="《{title}》封面"></div>' if teaser.get('coverImage') else '<div class="bookplate bookplate--indigo" aria-hidden="true"><span class="bookplate__emblem">18+</span></div>')
+    cover = '<div class="bookplate bookplate--indigo" aria-hidden="true"><span class="bookplate__emblem">18+</span></div>'
     return '<article class="catalog-item restricted-book-teaser"><div class="catalog-item__top">'+a(url(teaser),cover,'restricted-cover-link')+'<div class="book-info"><div class="kicker">18+</div><h3 class="book-title">'+a(url(teaser),title)+'</h3><div class="book-byline">署名：'+esc(teaser['penName'])+'</div><div class="action-row">'+a(url(teaser),'確認年齡後閱讀','btn btn--quiet')+'</div></div></div></article>'
 
 
-def home_reading_candidate(book, restricted=False):
-    title = esc(book['title'])
-    if restricted:
-        cover = plate(dict(book, coverAlt='《'+book['title']+'》封面')) if book.get('coverImage') else ''
-        byline = esc(book['penName'])
-        detail = '<p class="hero-meta">確認年齡後繼續閱讀。</p>'
-        controls = a(url(book), '確認年齡後閱讀', 'btn btn--primary')
-        chapters = {}
-    else:
-        cover = plate(book)
-        byline = esc(book['author']['penName'])
-        detail = '<p class="hero-synopsis">'+esc(book['synopsis'])+'</p><p class="hero-meta home-last-chapter"></p>'
-        controls = a(url(book), '繼續閱讀', 'btn btn--primary home-resume-link') + a(url(book), '查看目錄 →', 'btn btn--link')
-        chapters = {ch['slug']:ch['title'] for ch in book['chapters']}
-    body = '<div class="featured-hero__top-mobile">'+cover+'<div class="featured-hero__content"><div class="kicker">上次閱讀'+(' · 18+' if restricted else '')+'</div><h1 id="last-read-heading" class="hero-title">'+a(url(book), title)+'</h1><div class="hero-byline">署名：'+byline+'</div>'+detail+'<div class="action-row">'+controls+'</div></div></div>'
-    return '<template class="home-reading-candidate" data-book="'+esc(book['slug'])+'" data-restricted="'+str(restricted).lower()+'" data-chapters="'+esc(json.dumps(chapters,ensure_ascii=False))+'">'+body+'</template>'
+def home_reading_candidate(book):
+    chapters = {ch['slug']: ch['title'] for ch in book['chapters']}
+    label = '繼續閱讀《' + esc(book['title']) + '》'
+    link = a(url(book), '繼續閱讀 →', 'home-resume-link', f'aria-label="{label}" title="{label}"')
+    return (f'<template class="home-reading-candidate" data-book="{esc(book["slug"])}" '
+            f'data-restricted="false" data-chapters="{esc(json.dumps(chapters, ensure_ascii=False))}">'
+            f'{link}</template>')
+
+
+def cover_image(book, featured=False):
+    if not book.get('coverImage'):
+        return plate(book)
+    name = book['coverImage'] if book['badge'] == 'hotPick' else book.get('coverThumbnail', book['coverImage'])
+    # Both instances of the featured asset must share the eager request in WebKit.
+    loading = 'fetchpriority="high"' if featured else ('loading="eager"' if book['badge'] == 'hotPick' else 'loading="lazy"')
+    ratio = '1 / 1' if book['ageRestricted'] else '2 / 3'
+    return (f'<img class="shelf-image" src="/assets/covers/{esc(name)}" alt="{esc(book["coverAlt"])}" '
+            f'style="aspect-ratio:{ratio}" {loading}>')
+
+
+def publication_status(book):
+    if book['category'] == '連載' and book['status'] == '已收錄':
+        return '連載中'
+    return book['status']
+
+
+def hot_pick(book):
+    label = esc(book['featuredLabel'] or '本月推薦')
+    category = book['featuredCategory'] or book['category']
+    meta = '　·　'.join(esc(value) for value in (book['author']['penName'], category, publication_status(book)) if value)
+    quote = f'<blockquote>{esc(book["featuredQuote"])}</blockquote>' if book['featuredQuote'] else ''
+    copy = book['featuredDescription'] or book['shelfBlurb'] or book['storyBlurb'] or book['synopsis']
+    description = '<br>'.join(esc(line) for line in copy.splitlines())
+    start = a(url(book, book['firstChapter']) + '?start=1', '開始閱讀　→', 'btn pick-start')
+    toc = a(url(book), '查看目錄', 'btn pick-toc')
+    backdrop = f' cover-art--{book["slug"]}' if book.get('coverImage') else ''
+    return f"""<section class="hot-pick {book['featuredTheme']}" aria-labelledby="pick-title">
+        <div class="pick-backdrop{backdrop}" aria-hidden="true"></div>
+        {a(url(book), cover_image(book, True), 'pick-cover')}
+        <div class="pick-info">
+          <div class="pick-label"><span>HOT PICK</span>{label}</div>
+          <h2 id="pick-title">{a(url(book), esc(book['title']))}</h2>
+          <div class="pick-meta">{meta}</div>{quote}<p>{description}</p>
+          <div class="pick-actions">{start}{toc}</div>
+        </div></section>"""
+
+
+BADGES = {'hotPick': ('HOT PICK', '本月主打推薦'), 'newRelease': ('NEW', '新書上架'),
+          'editorPick': ("EDITOR'S PICK", '編輯推薦'), 'mostRead': ('MOST READ', '最多人閱讀')}
+
+
+def catalog_card(book):
+    badge = ''
+    if book['badge']:
+        key = book['badge']
+        label, description = BADGES[key]
+        extra = f' hidden data-published="{book["firstPublishedAt"]}" data-slug="{book["slug"]}"' if key == 'newRelease' else ''
+        badge = f'<span class="book-badge {key}" role="img" aria-label="{description}"{extra}>{label}</span>'
+    cover = a(url(book), badge + cover_image(book), 'shelf-cover')
+    status = '18+ · ' if all(ch['ageRestricted'] for ch in book['chapters']) else ''
+    status += esc(publication_status(book))
+    latest = book['latestChapter']
+    latest_link = a(url(book, latest), esc(latest['title']))
+    synopsis = esc(book['shelfBlurb'] or book['synopsis'])
+    return f"""<article class="catalog-item"><div class="catalog-item__top">{cover}
+        <div class="book-info"><div class="kicker">{status} · {book['chapterCount']} {esc(book['chapterUnit'])}</div>
+        <h3 class="book-title">{a(url(book), esc(book['title']))}</h3>
+        <div class="book-byline">{esc(book['author']['penName'])}</div>
+        <p class="book-synopsis">{synopsis}</p>
+        <div class="book-latest-note">最近更新 {book['updatedAt']} ・ {latest_link}</div>
+        {actions(book)}</div></div></article>"""
+
+
+def recent_updates(updates):
+    if not updates:
+        return ''
+    book, chapter = updates[0]['book'], updates[0]['chapter']
+    preview = a(url(book, chapter), f'<span>《{esc(book["title"])}》 {esc(chapter["title"])}</span>'
+                f'<time>{chapter["updatedAt"].replace("-", ".")}</time>', 'latest-link')
+    rows = []
+    for update in updates:
+        b, ch = update['book'], update['chapter']
+        text = (f'<span>《{esc(b["title"])}》 {esc(ch["title"])}</span>'
+                f'<small>{esc(b["author"]["penName"])} · {ch["updatedAt"]}</small>')
+        rows.append('<li>' + a(url(b, ch), text, 'update-link') + '</li>')
+    return f"""<aside class="editorial-sidebar home-updates" aria-label="最近更新">
+        <div class="latest-row"><strong>最近更新</strong>{preview}</div>
+        <details><summary aria-label="全部最近更新"></summary>
+        <ul class="update-list">{''.join(rows)}</ul></details></aside>"""
 
 
 def follow_section(site):
@@ -497,17 +670,24 @@ def home(data, ordinary=False, restricted_teasers=(), contextual_restriction=Fal
     mast = f'<section class="masthead-bar" aria-label="刊頭簡介"><p class="masthead-intro">{esc(site["intro"])}</p>' + notice + '</section>'
     if not books and not restricted_teasers:
         return mast + '<h1 class="hero-title">作品書架</h1><p class="empty-state">目前沒有已上架的作品。</p>' + follow_section(site)
-    hero = '<div class="home-reading"><h1 class="hero-title" data-home-heading>作品書架</h1><section id="last-read-hero" class="featured-hero" aria-labelledby="last-read-heading" hidden></section>' + ''.join(home_reading_candidate(book) for book in ordinary_books) + '</div>'
-    rows = []
-    for book in books:
-        rows.append(f'''<article class="catalog-item"><div class="catalog-item__top">{plate(book)}<div class="book-info"><div class="kicker">{('18+ · ' if all(ch['ageRestricted'] for ch in book['chapters']) else '')}{esc(book['status'])} · {esc(book['category'])} · 共 {book['chapterCount']} {esc(book['chapterUnit'])}</div><h3 class="book-title">{a(url(book), esc(book['title']))}</h3><div class="book-byline">署名：{esc(book['author']['penName'])}</div><p class="book-synopsis">{esc(book['synopsis'])}</p><div class="book-latest-note">最近更新：{book['updatedAt']} ・ {esc(book['latestChapter']['title'])}</div>{actions(book)}</div></div></article>''')
+    updates = recent_updates(ordinary_data['recentUpdates'])
+    featured = next((hot_pick(b) for b in ordinary_books if b['badge'] == 'hotPick'), '')
+    candidates = ''.join(home_reading_candidate(book) for book in ordinary_books)
+    rows = [catalog_card(book) for book in books]
     rows.extend(restricted_shelf_teaser(teaser) for teaser in restricted_teasers)
     revoke = '<div class="home-age-controls"><button type="button" class="btn btn--quiet js-only home-age-revoke" data-action="hide-age" hidden>重新隱藏 18+ 內容</button></div>' if data['hasRestricted'] and not ordinary else ''
-    updates = []
-    for update in ordinary_data['recentUpdates']:
-        b, ch = update['book'], update['chapter']
-        updates.append('<li class="update-item">' + a(url(b, ch), f'<div class="update-row-top"><span class="update-book">《{esc(b["title"])}》・{esc(b["author"]["penName"])}</span><span class="update-date">{ch["updatedAt"]}</span></div><span class="update-chapter">{esc(ch["title"])}</span>', 'update-link') + '</li>')
-    return f'''<div class="home-grid"><aside class="editorial-sidebar home-updates" aria-labelledby="updates-heading"><div class="section-head"><h2 id="updates-heading" class="section-title">最近更新</h2><span class="section-meta">最新章節</span></div><ul class="update-list">{''.join(updates)}</ul><div class="colophon-note">每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div></aside><div class="home-mast">{mast}</div>{hero}<section class="home-catalog" aria-labelledby="shelf-heading"><div class="section-head"><h2 id="shelf-heading" class="section-title">全部作品</h2><span class="section-meta">{len(books)+len(restricted_teasers)} 部作品</span></div><div class="catalog-list">{''.join(rows)}</div>{age_entry() if ordinary and contextual_restriction else ''}{revoke}</section></div>''' + follow_section(site)
+    config = site['recommendations']
+    return f"""<div class="home-grid">{updates}
+        <div class="home-mast">{notice}</div>{featured}
+        <section class="home-catalog" aria-labelledby="shelf-heading">
+          <div class="section-head"><h1 id="shelf-heading" class="section-title" data-home-heading>作品書架</h1>
+            <span id="last-read-hero" hidden></span>
+            <span class="section-meta">全部 {len(rows)} 部作品</span></div>
+          {candidates}<div class="catalog-list" data-new-days="{config['durationDays']}" data-new-max="{config['newRelease']}">{''.join(rows)}</div>
+          {age_entry() if ordinary and contextual_restriction else ''}{revoke}
+        </section>
+        <div class="colophon-note">{esc(site['intro'])} 每部作品各自保留公開署名；不自動串聯其他筆名或社交帳戶。</div>
+        </div>""" + follow_section(site)
 
 
 def book_view(book, concealed=False):
@@ -611,7 +791,7 @@ def make_pages(data):
     gate = dict(title='18+ 年齡確認', mode='home', header=a('/', '<span class="brand-title">← 書架</span>', 'brand-link'), body=age_gate())
     full = {'/': dict(title=site['title'] + ' — ' + site['subtitle'], mode='home', header=a('/', f'<span class="brand-title">{esc(site["title"])}</span><span class="brand-sub">{esc(site["subtitle"])}</span>', 'brand-link'), body=home(data))}
     # Only explicitly allowed discovery metadata reaches the ordinary shelf.
-    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName'],coverImage=b.get('coverImage',''),coverThumbnail=b.get('coverThumbnail','')) for b in data['books'] if b['slug'] not in safe_books]
+    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName']) for b in data['books'] if b['slug'] not in safe_books]
     mixed_restriction=any(b['slug'] in safe_books and len(safe_books[b['slug']]['chapters'])<len(b['chapters']) for b in data['books'])
     safe = {'/': dict(full['/'], body=home(ordinary, True, teasers, mixed_restriction))}
     for b in data['books']:
@@ -730,15 +910,20 @@ def build(root=ROOT, release=False, single_file=None, private_content=None):
     app = (root / 'src/assets/app.js').read_text(encoding='utf-8')
     covers = {name:(root/'src/covers'/name).read_bytes() for b in data['books'] for name in cover_files(b)}
     cover_css = ''.join('.cover-art--'+b['slug']+'{background-image:url("covers/'+b.get('coverThumbnail',b['coverImage'])+'")}' for b in data['books'] if b.get('coverImage'))
-    cover_css += '@media(min-width:820px){' + ''.join('.featured-hero .cover-art--'+b['slug']+',.book-sidebar .cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b.get('coverThumbnail')) + '}' 
+    cover_css += '@media(min-width:820px){' + ''.join('.featured-hero .cover-art--'+b['slug']+',.book-sidebar .cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b.get('coverThumbnail')) + '}'
+    cover_css += ''.join('.pick-backdrop.cover-art--'+b['slug']+'{background-image:url("covers/'+b['coverImage']+'")}' for b in data['books'] if b['badge']=='hotPick' and b.get('coverImage'))
     css += '\n' + cover_css
     css += '''
 .site-logo { display:block; width:clamp(106px, 34vw, 148px); height:auto; }
 html[data-theme="dark"] .site-logo { filter:brightness(0) invert(.94); }
 '''
+    # The standalone preview stores each cover only once, including its decorative use.
     single_css = css
-    for name, image in covers.items():
-        single_css = single_css.replace('covers/'+name, 'data:'+cover_mime(name)+';base64,'+base64.b64encode(image).decode('ascii'))
+    for index, (name, image) in enumerate(covers.items()):
+        var = f'--preview-cover-{index}'
+        single_css = single_css.replace(f'url("covers/{name}")', f'var({var})')
+        single_css += f':root{{{var}:url("data:{cover_mime(name)};base64,{base64.b64encode(image).decode("ascii")}")}}'
+    preview_images = {name: f'var(--preview-cover-{i})' for i, name in enumerate(covers)}
     # Keep HTML bytes stable so a PWA update can migrate downloaded chapters.
     # The standalone preview always uses the original app source below.
     release_app = app
@@ -754,6 +939,10 @@ html[data-theme="dark"] .site-logo { filter:brightness(0) invert(.94); }
             inline_logo = 'data:image/png;base64,' + base64.b64encode(logo).decode('ascii')
             for key in ('default', 'unlocked'):
                 result[key]['header'] = result[key]['header'].replace('assets/nightpages.png', inline_logo)
+                result[key]['body'] = re.sub(
+                    r'<img class="shelf-image" src="assets/covers/([^"]+)" alt="([^"]*)" style="([^"]+)" [^>]*>',
+                    lambda m: f'<span class="shelf-image" role="img" aria-label="{m[2]}" style="{m[3]};background: center/contain no-repeat {preview_images[m[1]]}"></span>',
+                    result[key]['body'])
         result['hasRestricted'] = record['hasRestricted']
         return result
     def json_script(identifier, value):
