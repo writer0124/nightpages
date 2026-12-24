@@ -2,7 +2,7 @@
 
 老王與方傑的作品閱讀站。Python標準函式庫建置、無外部套件；原碼可用於GitHub Pages專案網址，未設定自訂域名。
 
-目前八書330篇：成為我們之前84、習慣離開60、不必變成另一個人62、一生之遙15、各自回家1、有誰共鳴・續90、其18+分支9、有誰共鳴・再續目前1–9章。七書321篇可直接閱讀；18+分支封面／書名可見，目錄／警示／正文需同分頁年齡確認。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
+目前九書370篇：後來還有你40、成為我們之前84、習慣離開60、不必變成另一個人62、一生之遙15、各自回家1、有誰共鳴・續90、其18+分支9、有誰共鳴・再續目前1–9章。八書361篇可直接閱讀；18+分支封面／書名可見，目錄／警示／正文需同分頁年齡確認。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
 
 ## 你自行上傳與發布
 
@@ -19,7 +19,7 @@
 [官方限制](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository)：網頁每次最多100個檔案，每個檔案小於25MiB；本包每檔均符合大小限制。
 
 - 先在repo根目錄上傳build.py、serve.py、README、兩個.git檔，以及src、data、tools資料夾，保留原有結構。不要一次上傳整個content（超過100檔）。
-- 在GitHub以Add file → Create new file建立 `content/published/.keep` 並提交，以建立路徑；進入 `content/published/` 後，每次上傳一個**完整具名書籍資料夾**（最大91檔），例如who-resonates-sequel；共八個資料夾。完成後可刪除.keep。每次都確認沒有把章檔直接散放在published根目錄。
+- 在GitHub以Add file → Create new file建立 `content/published/.keep` 並提交，以建立路徑；進入 `content/published/` 後，每次上傳一個**完整具名書籍資料夾**（最大91檔），例如who-resonates-sequel；共九個資料夾。完成後可刪除.keep。每次都確認沒有把章檔直接散放在published根目錄。
 - 瀏覽器可能漏掉隱藏的.github；確認repo中確實有 `.github/workflows/pages.yml`。若漏掉，用Add file → Create new file輸入此完整路徑，把解壓包內同名YAML內容貼上並提交。兩個.git檔也要保留，避免稿件CRLF被Git改動。
 
 ### 只在你明確執行時發布
@@ -52,7 +52,7 @@ python serve.py --release --base-path nightpages
 
 本機開啟 `http://127.0.0.1:8766/nightpages/`，或根路徑 `/`。server只綁127.0.0.1、只提供生成頁面；不提供原碼／作者設定。Ctrl+C停止。多頁dist-release是正式網址來源；額外產生的preview-release.html供單檔比較，不會上傳Pages artifact。
 
-公開原碼只含本站目前已確認330篇、八封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
+公開原碼只含本站目前已確認370篇、九封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
 
 新增章節：在 `content/published/<書籍slug>/` 加一個Markdown，沿用現有front matter格式，明確填固定slug、正整數order／chapterNumber、原title、updatedAt、published:true、isDemo:false及ageRestricted。摘要summary可選。slug不跟隨改題變更，重複slug／章號／排序會報錯；重建自動更新目錄、最近更新及前後章。未發表或不擬公開的稿件不要放入這個公共repo，.gitignore不是保護。
 
