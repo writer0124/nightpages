@@ -183,6 +183,35 @@
     if (target && target.scrollIntoView) { target.scrollIntoView(); return true; }
     return false;
   }
+  // Hong Kong uses UTC+08:00 year-round. Compare calendar days, not elapsed hours.
+  const DAY_MS = 86400000;
+  const HK_OFFSET = 8 * 3600000;
+  let newReleaseTimer;
+  function refreshNewReleases() {
+    if (newReleaseTimer !== undefined) clearTimeout(newReleaseTimer);
+    const shelf = document.querySelector('.catalog-list[data-new-max]');
+    if (!shelf || !Number(shelf.dataset.newMax)) return;
+    const candidates = Array.from(shelf.querySelectorAll('[data-published]'));
+    if (!candidates.length) return;
+    const nowHK = Date.now() + HK_OFFSET;
+    const today = Math.floor(nowHK / DAY_MS);
+    const eligible = candidates.filter(function (badge) {
+      const first = Date.parse(badge.dataset.published + 'T00:00:00Z') / DAY_MS;
+      return today >= first && today - first < Number(shelf.dataset.newDays);
+    });
+    eligible.sort(function (a, b) {
+      return b.dataset.published.localeCompare(a.dataset.published) ||
+             a.dataset.slug.localeCompare(b.dataset.slug, 'en');
+    });
+    const selected = eligible.slice(0, Number(shelf.dataset.newMax));
+    candidates.forEach(function (badge) { badge.hidden = !selected.includes(badge); });
+    newReleaseTimer = setTimeout(refreshNewReleases, DAY_MS - nowHK % DAY_MS);
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) refreshNewReleases();
+  });
+  addEventListener('pageshow', refreshNewReleases);
+
   function renderAgePage(options) {
     options = options || {};
     closePreferences(false);
@@ -195,7 +224,11 @@
     frame = frame || page.default;
     document.title = frame.title;
     document.getElementById('header-left').innerHTML = frame.header;
-    document.getElementById('main-inner').innerHTML = frame.body;
+    // Retain the static shelf on first load so eager images are not restarted.
+    if (!(options.initial && frame === page.default && document.querySelector('.home-grid'))) {
+      document.getElementById('main-inner').innerHTML = frame.body;
+    }
+    refreshNewReleases();
     ['header-inner','main-inner','footer-inner'].forEach(function (id) {
       document.getElementById(id).className = 'container' + (frame.mode === 'home' ? '' : ' container--' + frame.mode) + (id === 'header-inner' ? ' site-header__inner' : '');
     });
@@ -217,7 +250,7 @@
     routePages = single ? JSON.parse(single.textContent) : null;
     staticPage = current ? JSON.parse(current.textContent) : null;
     document.documentElement.dataset.js = 'true';
-    renderAgePage();
+    renderAgePage({initial:true});
     scrollSection();
   }
   window.initPaperPage = function () { prefs(); initToc(); progress(); };
