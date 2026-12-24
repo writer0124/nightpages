@@ -8,6 +8,27 @@
       "threads": "https://www.threads.com/@nightpage0124",
       "instagram": "https://www.instagram.com/kitfong0124/",
       "x": "https://x.com/kitfong0124"
+    },
+    "recommendations": {
+      "enabled": true,
+      "hotPick": {
+        "enabled": true,
+        "maxBooks": 1
+      },
+      "newRelease": {
+        "enabled": true,
+        "durationDays": 30,
+        "maxBooks": 2
+      },
+      "editorPick": {
+        "enabled": true,
+        "maxBooks": 1
+      },
+      "mostRead": {
+        "enabled": false,
+        "windowDays": 30,
+        "maxBooks": 1
+      }
     }
   },
   "authors": {
