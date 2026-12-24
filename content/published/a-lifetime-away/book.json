@@ -5,7 +5,7 @@
   "published": true,
   "isDemo": false,
   "ageRestricted": false,
-  "featured": false,
+  "featured": true,
   "status": "已收錄",
   "category": "連載",
   "chapterUnit": "篇",
@@ -21,5 +21,11 @@
     "instagram": "https://www.instagram.com/p/DgrRJtvsIDr/",
     "x": "https://x.com/kitfong0124/status/2129991534854496386"
   },
-  "storyBlurb": "一九六七年，黎志遠轉校第一天，王建明拉過椅子，與他合看數學書。多年後，兩人又在一張桌前坐近。茶還沒喝，建明問他，若能再選一次，會不會跟他走。"
+  "storyBlurb": "一九六七年，黎志遠轉校第一天，王建明拉過椅子，與他合看數學書。多年後，兩人又在一張桌前坐近。茶還沒喝，建明問他，若能再選一次，會不會跟他走。",
+  "shelfBlurb": "一句關於嫁娶的玩笑，志遠當真了。過了幾天，建明終於叫住了他。",
+  "featuredLabel": "本月推薦",
+  "featuredTheme": "warm-gold",
+  "featuredCategory": "香港年代愛情",
+  "featuredQuote": "「如果再給一次機會，你會不會跟我走？」",
+  "featuredDescription": "一九六七年，兩個男孩在香港相識。\n那時候，他們以為長大以後，便可以自己決定喜歡誰。"
 }
