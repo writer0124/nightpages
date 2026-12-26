@@ -552,10 +552,20 @@ def age_entry(toc=False):
     return '<p class="age-context js-only"><span>' + label + '</span> <button type="button" class="text-action" data-action="show-age">' + action + '</button></p>'
 
 
+# Only these warning-stamped covers may appear before age confirmation.
+PUBLIC_RESTRICTED_COVERS = {'who-resonates-sequel-adult': 'who-resonates-sequel-adult.webp'}
+
+
+def public_cover(book):
+    name = PUBLIC_RESTRICTED_COVERS.get(book['slug'])
+    if name and book['ageRestricted'] and name == book.get('coverImage'):
+        return name
+
+
 def restricted_shelf_teaser(teaser):
     # This record intentionally has no chapter, summary, timestamp, status or bio.
     title=esc(teaser['title'])
-    cover = '<div class="bookplate bookplate--indigo" aria-hidden="true"><span class="bookplate__emblem">18+</span></div>'
+    cover = cover_image(teaser) if teaser.get("coverImage") else '<div class="bookplate bookplate--indigo" aria-hidden="true"><span class="bookplate__emblem">18+</span></div>'
     return '<article class="catalog-item restricted-book-teaser"><div class="catalog-item__top">'+a(url(teaser),cover,'restricted-cover-link')+'<div class="book-info"><div class="kicker">18+</div><h3 class="book-title">'+a(url(teaser),title)+'</h3><div class="book-byline">署名：'+esc(teaser['penName'])+'</div><div class="action-row">'+a(url(teaser),'確認年齡後閱讀','btn btn--quiet')+'</div></div></div></article>'
 
 
@@ -791,7 +801,9 @@ def make_pages(data):
     gate = dict(title='18+ 年齡確認', mode='home', header=a('/', '<span class="brand-title">← 書架</span>', 'brand-link'), body=age_gate())
     full = {'/': dict(title=site['title'] + ' — ' + site['subtitle'], mode='home', header=a('/', f'<span class="brand-title">{esc(site["title"])}</span><span class="brand-sub">{esc(site["subtitle"])}</span>', 'brand-link'), body=home(data))}
     # Only explicitly allowed discovery metadata reaches the ordinary shelf.
-    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName']) for b in data['books'] if b['slug'] not in safe_books]
+    teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName'],
+                  coverImage=public_cover(b),coverAlt='《'+b['title']+'》封面',ageRestricted=True,badge='')
+             for b in data['books'] if b['slug'] not in safe_books]
     mixed_restriction=any(b['slug'] in safe_books and len(safe_books[b['slug']]['chapters'])<len(b['chapters']) for b in data['books'])
     safe = {'/': dict(full['/'], body=home(ordinary, True, teasers, mixed_restriction))}
     for b in data['books']:
@@ -854,6 +866,38 @@ def add_book_metadata(outputs, book):
     outputs[path] = outputs[path].replace('</head>', head + '</head>', 1)
 
 
+def cover_page(title, site_title, canonical, image):
+    # A standalone document, with no reader payload or unlocked book data.
+    title = esc(title)
+    return f"""<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} — {esc(site_title)}</title>
+<meta name="robots" content="max-image-preview:large">
+<link rel="canonical" href="{esc(canonical)}">
+<meta property="og:title" content="{title}">
+<meta property="og:image" content="{esc(PUBLIC_BASE + image)}">
+<meta property="og:image:alt" content="《{title}》封面">
+<link rel="icon" href="../../icons/icon-192.png" sizes="192x192">
+<script src="../../assets/reader-preferences.js"></script>
+<link rel="stylesheet" href="../../assets/style.css">
+<style>
+body {{ display:grid; place-items:center; min-height:100vh; min-height:100svh; }}
+main {{ padding:2rem 0; text-align:center; }}
+img {{ display:block; width:min(78vw,384px); height:auto; margin:auto; border-radius:4px; box-shadow:1px 5px 18px #231c1321; }}
+h1 {{ font:600 clamp(1.25rem,5.4vw,1.85rem)/1.5 var(--font-serif); margin:1.35rem 0; }}
+.actions {{ display:flex; justify-content:center; flex-wrap:wrap; gap:.7rem; }}
+</style></head>
+<body><main>
+<img src="../../{esc(image)}" width="384" height="384" alt="《{title}》封面">
+<h1>{title}</h1>
+<div class="actions" data-nosnippet>
+<a class="btn btn--primary" href="index.html">確認年齡後閱讀</a>
+<a class="btn btn--quiet" href="../../index.html">返回書架</a>
+</div></main></body></html>"""
+
+
 def add_search_metadata(outputs, data):
     # Match internal links and leave chapter HTML unchanged for offline readers.
     books = projection(data, ordinary=True)['books']
@@ -865,10 +909,27 @@ def add_search_metadata(outputs, data):
             if path not in outputs:
                 raise ValueError(f'Missing sitemap target: {path}')
             locations.append(PUBLIC_BASE + path)
+    cover_entries = []
+    readable = set(locations)
+    for book in data['books']:
+        for chapter in [None, *book['chapters']]:
+            path = url(book, chapter).lstrip('/') + 'index.html'
+            if PUBLIC_BASE + path not in readable:
+                robots = '<meta name="robots" content="noindex, nofollow">'
+                outputs[path] = outputs[path].replace('</head>', robots + '</head>', 1)
+        name = public_cover(book)
+        if name:
+            path = url(book).lstrip('/') + 'cover.html'
+            image = 'assets/covers/' + name
+            canonical = PUBLIC_BASE + path
+            outputs[path] = cover_page(book['title'], data['site']['title'], canonical, image)
+            cover_entries.append(f'  <url><loc>{esc(canonical)}</loc><image:image>'
+                                 f'<image:loc>{esc(PUBLIC_BASE + image)}</image:loc></image:image></url>')
     outputs['sitemap.xml'] = '\n'.join([
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
         *(f'  <url><loc>{esc(loc)}</loc></url>' for loc in locations),
+        *cover_entries,
         '</urlset>', ''
     ])
     site = data['site']
