@@ -3,6 +3,18 @@
   'use strict';
   var active = null;
   var RATES = [0.75, 1, 1.25, 1.5, 1.75, 2, 3];
+  var RATE_KEY = 'night_pages_speech_rate_v1';
+  var unsavedRate = null;
+
+  function loadRate() {
+    if (unsavedRate !== null) return unsavedRate;
+    try { return root.localStorage.getItem(RATE_KEY); }
+    catch (_) { return null; }
+  }
+  function saveRate(value) {
+    try { root.localStorage.setItem(RATE_KEY, String(value)); unsavedRate = null; }
+    catch (_) { unsavedRate = value; }
+  }
 
   function chinese(voice) {
     return voice && voice.localService === true && /^(zh|yue)([-_]|$)/i.test(voice.lang || '');
@@ -164,9 +176,12 @@
       }
       update();
     }
-    function rate() {
-      var value = Number(nodes.rate ? nodes.rate.value : 1);
-      return RATES.indexOf(value) >= 0 ? value : 1;
+    var rate;
+    function setRate(value) {
+      var number = Number(value);
+      rate = RATES.indexOf(number) >= 0 ? number : 1;
+      if (nodes.rate) nodes.rate.value = String(rate);
+      if (nodes['toolbar-rate']) nodes['toolbar-rate'].value = String(rate);
     }
     function background() { return doc.visibilityState === 'hidden' || doc.hidden; }
     function speakChunk() {
@@ -174,11 +189,13 @@
       if (index >= chunks.length) {
         state = 'ended'; hideToolbar();
         if (nodes.settings) nodes.settings.hidden = false;
-        status('本章朗讀完畢。可選擇下一章，再按朗讀。'); update();
+        status('本章朗讀完畢。'); update();
         if (!completed && heard.size === chunks.length) {
           completed = true;
           if (typeof options.onComplete === 'function') { try { options.onComplete(); } catch (_) {} }
         }
+        // Reaching the end after a seek still offers the next chapter.
+        if (typeof options.onEnd === 'function') options.onEnd({voiceURI: selectedVoice().voiceURI, rate: rate});
         return;
       }
       var voice = selectedVoice();
@@ -196,7 +213,7 @@
       var started = false;
       var current = new root.SpeechSynthesisUtterance(chunk.text);
       queue.push(current);
-      current.voice = voice; current.lang = voice.lang; current.rate = rate(); current.pitch = 1; current.volume = 1;
+      current.voice = voice; current.lang = voice.lang; current.rate = rate; current.pitch = 1; current.volume = 1;
       current.onstart = function () {
         if (disposed || token !== generation || state !== 'playing' || queue[0] !== current) return;
         started = true;
@@ -274,12 +291,11 @@
       stop(); destroy(); controls.hidden = true;
       var button = entry(); if (button) button.setAttribute('aria-expanded', 'false'); focus(button);
     });
+    setRate(loadRate());
     [nodes.rate, nodes['toolbar-rate']].forEach(function (node) {
       listen(node, 'change', function () {
-        var value = Number(node.value);
-        value = RATES.indexOf(value) >= 0 ? value : 1;
-        if (nodes.rate) nodes.rate.value = String(value);
-        if (nodes['toolbar-rate']) nodes['toolbar-rate'].value = String(value);
+        setRate(node.value);
+        saveRate(rate);
         if (state === 'playing') { cancel(); speakChunk(); }
       });
     });
@@ -310,6 +326,14 @@
       removers.forEach(function (remove) { remove(); });
     }};
     refreshVoices();
+    if (options.continuation) {
+      var previous = options.continuation;
+      setRate(previous.rate);
+      if (nodes.voice && voices.some(function (voice) { return voice.voiceURI === previous.voiceURI; })) {
+        nodes.voice.value = previous.voiceURI;
+      }
+      play();
+    }
   }
   root.NightPagesSpeech = {mount: mount, destroy: destroy};
 })(window);

@@ -1,8 +1,8 @@
 /* Release-only, private aggregate statistics. No reader state or URL parameters. */
-(function () {
+(function countPage(chapterTitle) {
   'use strict';
   try {
-    if (window.__nightPagesCounted) return;
+    if (window.__nightPagesCounted && !chapterTitle) return;
     var endpoint = __GOATCOUNTER_ENDPOINT__;
     var base = '/nightpages/';
     if (!endpoint || location.origin !== 'https://writer0124.github.io' ||
@@ -18,14 +18,16 @@
       notice.appendChild(document.createTextNode('本站使用 GoatCounter 統計造訪；不傳送書籤、已讀標記或閱讀位置。'));
       footer.appendChild(notice);
     }
+    // Chapters opened within this document use the same public page labels.
+    window.NightPagesCountChapter = countPage;
     // Offline visits are never queued for later transmission.
     if (navigator.onLine === false || typeof window.fetch !== 'function') return;
     var path = location.pathname.replace(/\/index\.html$/, '/');
     var request = new URL(endpoint);
     request.searchParams.set('p', path);
     // Capture the server-rendered label before app.js unlocks a restricted page.
-    request.searchParams.set('t', document.title);
-    if (document.referrer) {
+    request.searchParams.set('t', chapterTitle || document.title);
+    if (!chapterTitle && document.referrer) {
       try {
         var source = new URL(document.referrer);
         if (/^https?:$/.test(source.protocol) && source.origin !== location.origin)

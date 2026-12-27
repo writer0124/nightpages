@@ -1322,3 +1322,20 @@ html[data-theme="dark"] .speech-toolbar-rate { color-scheme: dark; }
 .speech-picker select { display: block; width: 100%; min-width: 0; max-width: 100%; font-size: max(1rem, 16px); background: var(--bg); color: var(--ink); margin: .4rem 0 .7rem; }
 .reader-body .speech-current { background: var(--accent-soft); outline: 1px solid var(--border-strong); outline-offset: 4px; border-radius: 2px; }
 .speech-toolbar [hidden], .speech-controls[hidden], .speech-settings[hidden], .speech-toolbar[hidden] { display: none !important; }
+
+.speech-next {
+  width: min(24rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  background: var(--surface-elevated);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 48px #0003;
+}
+.speech-next::backdrop { background: rgb(12 16 24 / 48%); }
+.speech-next h2 { margin: 0; font: 600 1.25rem/1.5 var(--font-serif); }
+.speech-next p { margin: .5rem 0 0; color: var(--ink-secondary); overflow-wrap: anywhere; text-wrap: balance; }
+.speech-next p:empty { display: none; }
+.speech-next form { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+.speech-next .btn { flex: 1 0 auto; padding-inline: .75rem; }
+.speech-next .btn:disabled { opacity: .6; cursor: wait; }

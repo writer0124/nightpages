@@ -150,7 +150,8 @@
   var ageStorage = true;
   var promptVisible = false;
   var routePages = null;
-  var staticPage = null;
+  // Keep the pages visited by continuous reading available for Back and Forward.
+  var staticPages = new Map();
   function ageConfirmed() {
     if (!ageStorage) return ageMemory;
     try {
@@ -171,7 +172,7 @@
     } catch (_) { ageStorage = false; }
   }
   function record() {
-    if (!routePages) return staticPage;
+    if (!routePages) return staticPages.get(location.pathname);
     var found = routePages[window.NightPagesNavigation.intent().route];
     return found || {hasRestricted:false, default:{title:'找不到章節',mode:'home',header:'<a class="brand-link" href="#/">返回書架</a>',body:'<h1>找不到指定的作品或章節</h1><p><a href="#/">返回書架</a></p>'}};
   }
@@ -225,7 +226,8 @@
     document.title = frame.title;
     document.getElementById('header-left').innerHTML = frame.header;
     // Retain the static shelf on first load so eager images are not restarted.
-    if (!(options.initial && frame === page.default && document.querySelector('.home-grid'))) {
+    var initialShelf = options.initial && frame === page.default && (!routePages || page === routePages['/']);
+    if (!initialShelf || !document.querySelector('.home-grid')) {
       document.getElementById('main-inner').innerHTML = frame.body;
     }
     refreshNewReleases();
@@ -248,12 +250,86 @@
     var single = document.getElementById('preview-pages');
     var current = document.getElementById('paper-page');
     routePages = single ? JSON.parse(single.textContent) : null;
-    staticPage = current ? JSON.parse(current.textContent) : null;
+    if (current) staticPages.set(location.pathname, JSON.parse(current.textContent));
     document.documentElement.dataset.js = 'true';
     renderAgePage({initial:true});
     scrollSection();
   }
   window.initPaperPage = function () { prefs(); initToc(); progress(); };
+
+  function openSpeech(continuation) {
+    var panel = document.querySelector('.speech-controls');
+    var body = document.querySelector('.reader-body');
+    if (!panel || !body || !window.NightPagesSpeech) return;
+    panel.hidden = false;
+    document.querySelector('[data-action="speech-open"]').setAttribute('aria-expanded', 'true');
+    window.NightPagesSpeech.mount(body, panel, {
+      continuation: continuation,
+      onComplete: function () { if (window.NightPagesProgress) window.NightPagesProgress.completeAudio(); },
+      onEnd: offerNextChapter
+    });
+  }
+
+  async function loadChapter(url) {
+    if (routePages) return routePages[url.hash.slice(1)];
+    if (staticPages.has(url.pathname)) return staticPages.get(url.pathname);
+    var response = await fetch(url.href, {mode: 'same-origin', redirect: 'error'});
+    if (!response.ok) throw Error('Chapter unavailable');
+    var page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    return JSON.parse(page.getElementById('paper-page').textContent);
+  }
+
+  function offerNextChapter(continuation) {
+    var link = document.querySelector('.next-chapter-callout a[href]');
+    if (!link) return;
+    var source = location.href, url = new URL(link.href);
+    var dialog = document.createElement('dialog');
+    dialog.className = 'speech-next';
+    dialog.setAttribute('aria-labelledby', 'speech-next-heading');
+    dialog.setAttribute('aria-describedby', 'speech-next-name');
+    dialog.innerHTML = '<h2 id="speech-next-heading">要繼續朗讀下一章嗎？</h2>' +
+      '<p id="speech-next-name"></p><p role="status"></p>' +
+      '<form method="dialog"><button class="btn btn--quiet" autofocus>否，留在本章</button>' +
+      '<button class="btn btn--primary" type="button">是，繼續朗讀</button></form>';
+    dialog.querySelector('#speech-next-name').textContent = link.textContent;
+    var yes = dialog.querySelector('.btn--primary');
+    var status = dialog.querySelector('[role="status"]');
+    var modal = typeof dialog.showModal === 'function';
+
+    async function proceed() {
+      yes.disabled = true;
+      status.textContent = '正在載入下一章…';
+      try {
+        var page = await loadChapter(url);
+        if (!page || !page.unlocked || page.unlocked.mode !== 'reading') throw Error('Missing chapter');
+        if (!link.isConnected || source !== location.href || (modal && !dialog.open)) return;
+        // Stay in the document where the reader started speech. Only this
+        // explicit choice can start playback, never a URL, reload or history entry.
+        if (window.NightPagesProgress) window.NightPagesProgress.prepareNavigation();
+        history.pushState(null, '', url.href);
+        if (!routePages) staticPages.set(url.pathname, page);
+      } catch (_) {
+        yes.disabled = false;
+        status.textContent = '未能載入下一章，請稍後再試。';
+        if (!modal) toast(status.textContent);
+        return;
+      }
+      if (modal) dialog.close();
+      renderAgePage({focus: true});
+      if (window.NightPagesCountChapter) window.NightPagesCountChapter(page.default.title);
+      openSpeech(continuation);
+    }
+
+    if (!modal) {
+      if (window.confirm('要繼續朗讀下一章嗎？\n' + link.textContent)) proceed();
+      return;
+    }
+    yes.onclick = proceed;
+    dialog.onclose = function () { dialog.remove(); };
+    document.querySelector('.speech-controls').appendChild(dialog);
+    dialog.showModal();
+  }
+
   document.addEventListener('click', function (event) {
     var button = event.target.closest('[data-action]');
     if (!button) return;
@@ -264,7 +340,7 @@
     if(action==='toggle-theme'&&window.NightPagesPrefs){var current=window.NightPagesPrefs.get();window.NightPagesPrefs.set({theme:current.effectiveTheme==='dark'?'light':'dark'});}
 
     if (action === 'copy-link') copyLink();
-    if(action === 'speech-open'){var panel=document.querySelector('.speech-controls'),body=document.querySelector('.reader-body');if(panel && body && window.NightPagesSpeech){panel.hidden=false;button.setAttribute('aria-expanded','true');window.NightPagesSpeech.mount(body,panel,{onComplete:function(){if(window.NightPagesProgress)window.NightPagesProgress.completeAudio();}});}}
+    if (action === 'speech-open') openSpeech();
     if(action === 'speech-close'){if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();var panel=document.querySelector('.speech-controls');if(panel)panel.hidden=true;var entry=document.querySelector('[data-action="speech-open"]');if(entry){entry.setAttribute('aria-expanded','false');entry.focus({preventScroll:true});}}
     if (action === 'show-age') { promptVisible = true; renderAgePage({focus:true}); window.scrollTo(0,0); }
     if (action === 'confirm-age') { changeAge(true); promptVisible = false; renderAgePage({focus:true}); window.scrollTo(0,0); }
@@ -273,7 +349,17 @@
     }
   });
   var navigationFrame=0;
-  function navigate(){if(navigationFrame)return;navigationFrame=requestAnimationFrame(function(){navigationFrame=0;promptVisible=false;renderAgePage({focus:true});scrollSection();});}
+  function navigate() {
+    if (navigationFrame) return;
+    navigationFrame = requestAnimationFrame(function () {
+      navigationFrame = 0;
+      // A reload clears the in-memory chapters, but not their history entries.
+      if (!routePages && !staticPages.has(location.pathname)) { location.reload(); return; }
+      promptVisible = false;
+      renderAgePage({focus: true});
+      scrollSection();
+    });
+  }
   addEventListener('hashchange',navigate);addEventListener('popstate',navigate);
   addEventListener('pagehide',function(){if(window.NightPagesProgress)window.NightPagesProgress.save();if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();if(record()&&record().hasRestricted){promptVisible=false;renderAgePage({lock:true});}});
   addEventListener('pageshow',function(event){if(event&&event.persisted){if(record()&&record().hasRestricted)renderAgePage();else{prefs();if(window.NightPagesProgress)window.NightPagesProgress.afterRender({keepBrowserPosition:true});}scrollSection();}else prefs();});
