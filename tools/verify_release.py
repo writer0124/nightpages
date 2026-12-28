@@ -22,7 +22,7 @@ def check_workflow(root):
     require('contents: read' in text and 'pages: write' in text and 'id-token: write' in text,'Missing workflow permissions')
 
 class Links(HTMLParser):
-    def __init__(self):super().__init__();self.links=[];self.ids=set();self.toc=False;self.discussion=[];self.discussion_icons=[];self.follow=[];self.follow_icons=[]
+    def __init__(self):super().__init__();self.links=[];self.ids=set();self.toc=False;self.discussion=[];self.discussion_icons=[];self.follow=[];self.follow_icons=[];self.copy_controls=[]
     def handle_starttag(self,tag,attrs):
         attrs=dict(attrs)
         if tag=='base':return
@@ -30,6 +30,7 @@ class Links(HTMLParser):
         if tag=='svg' and attrs.get('class')=='discussion-icon':self.discussion_icons.append(attrs)
         if tag=='a' and attrs.get('class')=='follow-link':self.follow.append(attrs)
         if tag=='svg' and attrs.get('class')=='follow-icon':self.follow_icons.append(attrs)
+        if attrs.get('data-action')=='copy-link':self.copy_controls.append((tag,attrs))
         if tag=='select':self.toc=attrs.get('id')=='toc-select'
         if attrs.get('id'):self.ids.add(attrs['id'])
         for key in ('href','src'):
@@ -61,6 +62,8 @@ def verify(root=ROOT,base_path='nightpages'):
         if page:
             for frame in ('default','unlocked','prompt'):
                 if frame in page:parser.feed(page[frame]['header']+page[frame]['body'])
+        else:
+            require(not parser.copy_controls,'Share control outside a book or chapter: '+path.name)
         source_records[path.relative_to(output).as_posix()]=(parser,page)
     covers={name for b in data['books'] for name in build.cover_files(b)}
     require({p.name for p in (output/'assets/covers').iterdir()}==covers,'Missing or extra release cover')
@@ -76,6 +79,8 @@ def verify(root=ROOT,base_path='nightpages'):
             parser=Links();body=page[frame]['body'];parser.feed(body)
             expected=expected_follow if route=='/' and frame!='prompt' else []
             require([link['href'] for link in parser.follow]==expected,'Homepage follow links differ or appear elsewhere')
+            if route=='/' or frame=='prompt':
+                require(not parser.copy_controls,'Share control on homepage or age prompt: '+route)
             require(len(parser.follow_icons)==len(expected),'Follow icon count differs')
             for link in parser.follow:require(link.get('target')=='_blank' and set(link.get('rel','').split())=={'noopener','noreferrer'},'Unsafe follow link')
             for icon in parser.follow_icons:require(icon.get('aria-hidden')=='true' and icon.get('focusable')=='false','Follow icon must be decorative')
@@ -85,14 +90,25 @@ def verify(root=ROOT,base_path='nightpages'):
     for b in data['books']:
         expected_links=list(b['discussionLinks'].values())
         for ch in [None]+b['chapters']:
-            page=source_records[build.url(b,ch).lstrip('/')+'index.html'][1]
+            route=build.url(b,ch)
+            page=source_records[route.lstrip('/')+'index.html'][1]
             if ch is None:
                 for frame in ('default','unlocked'):require('查看目錄' not in page[frame]['body'],'Book page must omit redundant TOC action')
             for frame in ('default','unlocked'):
-                parser=Links();parser.feed(page[frame]['body'])
+                parser=Links();body=page[frame]['body'];parser.feed(body)
                 gated=frame=='default' and (b['ageRestricted'] or ch and ch['ageRestricted'])
+                require(len(parser.copy_controls)==(0 if gated else 1),'Share control count differs: '+route)
+                if not gated:
+                    tag,attrs=parser.copy_controls[0]
+                    scope,label,previous=('book','本書','offline-controls') if ch is None else (None,'本章','reading-state')
+                    require(tag=='button' and attrs.get('type')=='button' and attrs.get('class')=='tool-btn'
+                            and attrs.get('data-copy-scope')==scope and '複製'+label+'固定連結</button>' in body,
+                            'Share control differs: '+route)
+                    share=body.index('<div class="share-row">')
+                    require(body.index('class="'+previous+'"')<share and (not expected_links or share<body.index('<section class="discussion-section"')),
+                            'Share control order differs: '+route)
                 expected=[] if gated else expected_links
-                require([link['href'] for link in parser.discussion]==expected,'Discussion mapping or age gate differs: '+build.url(b,ch))
+                require([link['href'] for link in parser.discussion]==expected,'Discussion mapping or age gate differs: '+route)
                 require(len(parser.discussion_icons)==len(expected),'Discussion icon count differs')
                 for link in parser.discussion:
                     require(link.get('target')=='_blank' and set(link.get('rel','').split())=={'noopener','noreferrer'},'Unsafe discussion navigation')
