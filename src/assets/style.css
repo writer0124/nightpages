@@ -1286,14 +1286,15 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 
 
 /* 作品頁讓閱讀入口和章節保持連續，附加功能置於章節之後。 */
-.book-reading-action { margin-top: 1rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+.book-story { margin: 1.15rem 0 1.4rem; }
+.book-story-text { margin: 0; line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
+.book-story-text--collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.book-story .text-action { margin-top: 0.25rem; min-height: 44px; }
+.book-reading-action { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
 .book-reading-link { width: 100%; }
 .book-resume-note { margin: 0; color: var(--ink-secondary); font-size: 0.82rem; overflow-wrap: anywhere; }
 .toc-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .toc-heading-actions .text-action { min-height: 44px; display: inline-flex; align-items: center; }
-.toc-summary-toggle { min-height: 44px; align-items: center; gap: .4rem; color: var(--ink-secondary); font-size: .875rem; cursor: pointer; }
-.toc-summary-toggle input { margin: 0; accent-color: var(--accent); }
-.toc-summary { margin: -.15rem .25rem .85rem; padding-inline-start: 2.55rem; color: var(--ink-secondary); font-size: .85rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .book-toc .section-head { flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.7rem; }
 .toc-search-panel { margin-bottom: 0.8rem; }
 .toc-search-panel label { display: block; margin-bottom: 0.35rem; font-size: 0.84rem; color: var(--ink-secondary); }

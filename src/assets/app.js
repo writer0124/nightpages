@@ -28,7 +28,7 @@
   function openPreferences(){var panel=document.getElementById('reading-preferences'),progress=window.NightPagesProgress;if(!panel||preferencesOpen)return;if(progress){progress.save();preferencesReturn=progress.captureLive();progress.suspendLayout(preferencesReturn);}else preferencesReturn={plain:true,y:scrollY};preferencesOpen=true;panel.hidden=false;var entry=document.getElementById('preferences-toggle');if(entry)entry.setAttribute('aria-expanded','true');prefs();panel.focus({preventScroll:true});var oldScroll=document.documentElement.style.scrollBehavior;document.documentElement.style.scrollBehavior='auto';panel.scrollIntoView({block:'start',behavior:'auto'});document.documentElement.style.scrollBehavior=oldScroll;}
 
   function closePreferences(restore){if(!preferencesOpen)return;var panel=document.getElementById('reading-preferences');preferencesOpen=false;if(panel)panel.hidden=true;var entry=document.getElementById('preferences-toggle');if(entry){entry.setAttribute('aria-expanded','false');if(restore)entry.focus({preventScroll:true});}if(window.NightPagesProgress)window.NightPagesProgress.resumeLayout(restore?preferencesReturn:null);else if(restore&&preferencesReturn)window.scrollTo(0,preferencesReturn.y||0);preferencesReturn=null;}
-  if(window.NightPagesPrefs)window.NightPagesPrefs.subscribe(function(event){var progress=window.NightPagesProgress;if(event.phase==='before'&&!preferencesOpen&&progress){preferencesBefore=progress.captureLive();progress.suspendLayout(preferencesBefore);}if(event.phase==='after'){prefs();if(!preferencesOpen&&progress){progress.resumeLayout(preferencesBefore);preferencesBefore=null;}}});
+  if(window.NightPagesPrefs)window.NightPagesPrefs.subscribe(function(event){var progress=window.NightPagesProgress;if(event.phase==='before'&&!preferencesOpen&&progress){preferencesBefore=progress.captureLive();progress.suspendLayout(preferencesBefore);}if(event.phase==='after'){prefs();measureBookSynopsis();if(!preferencesOpen&&progress){progress.resumeLayout(preferencesBefore);preferencesBefore=null;}}});
   document.addEventListener('change',function(event){var field=event.target;if(field.dataset&&field.dataset.pref&&window.NightPagesPrefs){var change={};change[field.dataset.pref]=/^(size|leading)$/.test(field.dataset.pref)?Number(field.value):field.value;window.NightPagesPrefs.set(change);}});
   document.addEventListener('keydown',function(event){if(event.key==='Escape'&&preferencesOpen){event.preventDefault();closePreferences(true);}});
   ['wheel','touchmove','keydown'].forEach(function(type){document.addEventListener(type,function(event){if(preferencesOpen&&event.isTrusted!==false&&!(event.target.closest&&event.target.closest('#reading-preferences')))panelUserUntil=Date.now()+1800;},{passive:true});});
@@ -72,28 +72,46 @@
     var max = document.documentElement.scrollHeight - innerHeight;
     bar.style.width = (max > 0 ? Math.max(0, Math.min(100, scrollY / max * 100)) : 100) + '%';
   }
+  var synopsisObserver = null;
+  var synopsisText = null;
+  var synopsisButton = null;
+  function measureBookSynopsis() {
+    if (!synopsisText || !synopsisButton) return;
+    var lineHeight = parseFloat(getComputedStyle(synopsisText).lineHeight);
+    var overflow = synopsisText.scrollHeight > lineHeight * 2 + 1;
+    synopsisButton.hidden = !overflow;
+    if (!overflow) synopsisButton.setAttribute('aria-expanded', 'false');
+    synopsisButton.textContent = synopsisButton.getAttribute('aria-expanded') === 'true' ? '收起' : '展開';
+    synopsisText.classList.toggle('book-story-text--collapsed', overflow && synopsisButton.getAttribute('aria-expanded') !== 'true');
+  }
+  function initBookSynopsis() {
+    if (synopsisObserver) synopsisObserver.disconnect();
+    synopsisObserver = null;
+    synopsisText = document.getElementById('book-story-text');
+    synopsisButton = document.getElementById('book-story-toggle');
+    if (!synopsisText || !synopsisButton) return;
+    synopsisButton.onclick = function () {
+      var expanded = this.getAttribute('aria-expanded') !== 'true';
+      this.setAttribute('aria-expanded', String(expanded));
+      this.textContent = expanded ? '收起' : '展開';
+      synopsisText.classList.toggle('book-story-text--collapsed', !expanded);
+    };
+    measureBookSynopsis();
+    if (window.ResizeObserver) {
+      synopsisObserver = new ResizeObserver(measureBookSynopsis);
+      synopsisObserver.observe(synopsisText);
+    }
+  }
   function showChapterSummary(button, expanded) {
     button.setAttribute('aria-expanded', String(expanded));
     document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded;
   }
-  function showTocSummaries(visible) {
-    document.querySelectorAll('#chapter-list .toc-summary').forEach(function (summary) {
-      summary.hidden = !visible;
-    });
-  }
   function resetSummaryControls() {
     var button = document.querySelector('[data-action="chapter-summary"]');
     if (button) showChapterSummary(button, false);
-    var checkbox = document.getElementById('toc-summaries');
-    if (checkbox) {
-      checkbox.checked = false;
-      showTocSummaries(false);
-    }
   }
-  document.addEventListener('change', function (event) {
-    if (event.target.id === 'toc-summaries') showTocSummaries(event.target.checked);
-  });
   function initToc() {
+    initBookSynopsis();
     var list = document.getElementById('chapter-list');
     if (!list) return;
     var input = document.getElementById('toc-search');
@@ -363,7 +381,7 @@
     if(event&&event.persisted){if(record()&&record().hasRestricted)renderAgePage();else{prefs();if(window.NightPagesProgress)window.NightPagesProgress.afterRender({keepBrowserPosition:true});}scrollSection();}else prefs();
   });
   addEventListener('scroll', progress, {passive:true});
-  addEventListener('resize', progress);
+  addEventListener('resize', function () { progress(); measureBookSynopsis(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
