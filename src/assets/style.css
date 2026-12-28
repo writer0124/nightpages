@@ -1026,7 +1026,9 @@ button, input, select {
 .share-row {
   margin-top: 1.15rem;
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  row-gap: .5rem;
 }
 
 /* 頁尾 */
@@ -1233,7 +1235,11 @@ html[data-js="true"] .js-only:not([hidden]) { display: inline-flex !important; }
 .reading-state { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: 1.5rem 0; }
 .reading-state-status, .offline-status { font-size: .875rem; color: var(--ink-muted); overflow-wrap: anywhere; }
 .offline-controls { margin-top: 1.75rem; }
-.reading-tools { margin: .5rem 0; }
+.reading-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; margin: .5rem 0; }
+.reading-tools .text-action { align-items: center; gap: .3rem; color: var(--ink-secondary); font-size: .875rem; }
+.reading-tools .text-action:hover { color: var(--ink); }
+.chapter-summary-arrow::before { content: "▶"; }
+[aria-expanded="true"] .chapter-summary-arrow::before { content: "▼"; }
 .speech-settings { margin: 1rem 0 1.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .speech-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
 .speech-row + .speech-row { margin-top: .75rem; }
@@ -1244,10 +1250,9 @@ html[data-js="true"] .js-only:not([hidden]) { display: inline-flex !important; }
 
 .text-action { min-height: 44px; }
 
-/* Original per-article introductions stay separate from the literary text. */
-.article-summary { margin: 1.25rem 0 1.5rem; padding: 1rem 1.15rem; background: var(--accent-soft); color: var(--ink-secondary); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); font-family: var(--font-sans); font-size: var(--reader-size); line-height: 1.8; overflow-wrap: anywhere; }
-.article-summary h2 { margin: 0; color: var(--accent); font-family: var(--font-sans); font-size: .875rem; font-weight: 600; line-height: 1.7; }
-.article-summary p { margin: .55rem 0 0; white-space: pre-wrap; }
+/* Hide legacy expanded introductions while cached HTML catches up. */
+.reader-article > .article-summary { display: none; }
+.chapter-summary { margin: 0 0 1.5rem; padding: 1rem 1.15rem; background: var(--accent-soft); color: var(--ink-secondary); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); font-family: var(--font-sans); font-size: var(--reader-size); line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
 
 /* Collapsed in-flow reader preferences; reader typography is independent. */
 html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
@@ -1290,7 +1295,10 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 .book-resume-note { margin: 0; color: var(--ink-secondary); font-size: 0.82rem; overflow-wrap: anywhere; }
 .toc-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .toc-heading-actions .text-action { min-height: 44px; display: inline-flex; align-items: center; }
-.book-toc .section-head { gap: 0.5rem; align-items: center; margin-bottom: 0.7rem; }
+.toc-summary-toggle { min-height: 44px; align-items: center; gap: .4rem; color: var(--ink-secondary); font-size: .875rem; cursor: pointer; }
+.toc-summary-toggle input { margin: 0; accent-color: var(--accent); }
+.toc-summary { margin: -.15rem .25rem .85rem; padding-inline-start: 2.55rem; color: var(--ink-secondary); font-size: .85rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.book-toc .section-head { flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.7rem; }
 .toc-search-panel { margin-bottom: 0.8rem; }
 .toc-search-panel label { display: block; margin-bottom: 0.35rem; font-size: 0.84rem; color: var(--ink-secondary); }
 .toc-search-panel .toc-input { font-size: 1rem; }

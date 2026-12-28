@@ -41,24 +41,29 @@
     clearTimeout(el.timer);
     el.timer = setTimeout(function () { el.classList.remove('toast--visible'); }, 2500);
   }
-  function fallbackCopy(value) {
-    var field = document.createElement('textarea');
+  function fallbackCopy(button, value, scope) {
+    var row = button.closest('.share-row');
+    var field = row.querySelector('.copy-fallback');
+    if (!field) {
+      field = document.createElement('textarea');
+      field.setAttribute('aria-label', scope + '連結，請手動複製');
+      field.className = 'copy-fallback';
+      row.appendChild(field);
+    }
     field.value = value;
-    field.setAttribute('aria-label', '本章連結，請手動複製');
-    field.className = 'copy-fallback';
-    document.querySelector('.share-row').appendChild(field);
     field.focus();
     field.select();
     var copied = false;
     try { copied = document.execCommand('copy'); } catch (_) {}
-    if (copied) { field.remove(); toast('已複製本章固定連結'); }
+    if (copied) { field.remove(); toast('已複製' + scope + '固定連結'); }
     else { toast('請在連結欄長按或按 Ctrl/Cmd+C 複製'); }
   }
-  function copyLink() {
+  function copyLink(button) {
+    var scope = button.dataset.copyScope === 'book' ? '本書' : '本章';
     var value = window.NightPagesNavigation?window.NightPagesNavigation.canonicalURL():location.href;
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(value).then(function () { toast('已複製本章固定連結'); }, function () { fallbackCopy(value); });
-    } else { fallbackCopy(value); }
+      navigator.clipboard.writeText(value).then(function () { toast('已複製' + scope + '固定連結'); }, function () { fallbackCopy(button, value, scope); });
+    } else { fallbackCopy(button, value, scope); }
   }
   function progress() {
     var bar = document.getElementById('reading-progress');
@@ -97,6 +102,27 @@
       synopsisObserver.observe(synopsisText);
     }
   }
+  function showChapterSummary(button, expanded) {
+    button.setAttribute('aria-expanded', String(expanded));
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded;
+  }
+  function showTocSummaries(visible) {
+    document.querySelectorAll('#chapter-list .toc-summary').forEach(function (summary) {
+      summary.hidden = !visible;
+    });
+  }
+  function resetSummaryControls() {
+    var button = document.querySelector('[data-action="chapter-summary"]');
+    if (button) showChapterSummary(button, false);
+    var checkbox = document.getElementById('toc-summaries');
+    if (checkbox) {
+      checkbox.checked = false;
+      showTocSummaries(false);
+    }
+  }
+  document.addEventListener('change', function (event) {
+    if (event.target.id === 'toc-summaries') showTocSummaries(event.target.checked);
+  });
   function initToc() {
     initBookSynopsis();
     var list = document.getElementById('chapter-list');
@@ -339,7 +365,8 @@
     if(action==='preferences-reset'&&window.NightPagesPrefs)window.NightPagesPrefs.reset();
     if(action==='toggle-theme'&&window.NightPagesPrefs){var current=window.NightPagesPrefs.get();window.NightPagesPrefs.set({theme:current.effectiveTheme==='dark'?'light':'dark'});}
 
-    if (action === 'copy-link') copyLink();
+    if (action === 'copy-link') copyLink(button);
+    if (action === 'chapter-summary') showChapterSummary(button, button.getAttribute('aria-expanded') !== 'true');
     if (action === 'speech-open') openSpeech();
     if(action === 'speech-close'){if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();var panel=document.querySelector('.speech-controls');if(panel)panel.hidden=true;var entry=document.querySelector('[data-action="speech-open"]');if(entry){entry.setAttribute('aria-expanded','false');entry.focus({preventScroll:true});}}
     if (action === 'show-age') { promptVisible = true; renderAgePage({focus:true}); window.scrollTo(0,0); }
@@ -362,7 +389,10 @@
   }
   addEventListener('hashchange',navigate);addEventListener('popstate',navigate);
   addEventListener('pagehide',function(){if(window.NightPagesProgress)window.NightPagesProgress.save();if(window.NightPagesSpeech)window.NightPagesSpeech.destroy();if(record()&&record().hasRestricted){promptVisible=false;renderAgePage({lock:true});}});
-  addEventListener('pageshow',function(event){if(event&&event.persisted){if(record()&&record().hasRestricted)renderAgePage();else{prefs();if(window.NightPagesProgress)window.NightPagesProgress.afterRender({keepBrowserPosition:true});}scrollSection();}else prefs();});
+  addEventListener('pageshow',function(event){
+    resetSummaryControls();
+    if(event&&event.persisted){if(record()&&record().hasRestricted)renderAgePage();else{prefs();if(window.NightPagesProgress)window.NightPagesProgress.afterRender({keepBrowserPosition:true});}scrollSection();}else prefs();
+  });
   addEventListener('scroll', progress, {passive:true});
   addEventListener('resize', function () { progress(); measureBookSynopsis(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

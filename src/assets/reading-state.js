@@ -3,7 +3,7 @@
 'use strict';
 var PREFIX='night_pages_read_v1:',ENTRY='nightPagesReading',memory={},volatileKeys={},active=null,timer=0,armedUntil=0,programToken=0,layoutDepth=0,layoutAnchor=null,restoreToken=0,lastWidth=innerWidth,live=null;
 function intent(){var u=new URL(location.href),single=!!document.getElementById('preview-pages'),raw=single?(u.hash.slice(1)||'/'):u.pathname+u.search+u.hash,parts=new URL(raw,'https://reader.invalid/'),section=parts.hash.slice(1);return {single:single,route:parts.pathname,section:/^section-[1-6]$/.test(section)?section:'',start:parts.searchParams.get('start')==='1',resume:parts.searchParams.get('resume')==='1',key:u.origin+u.pathname+(single?'#'+parts.pathname:'')};}
-function canonical(){var u=new URL(location.href),nav=intent();u.search='';u.hash='';if(nav.single && /^\/books\/[a-z0-9-]+\/[a-z0-9-]+\/$/.test(nav.route))u.hash=nav.route;return u.href;}
+function canonical(){var u=new URL(location.href),nav=intent();u.search='';u.hash='';if(nav.single && /^\/books\/[a-z0-9-]+(?:\/[a-z0-9-]+)?\/$/.test(nav.route))u.hash=nav.route;return u.href;}
 window.NightPagesNavigation={intent:intent,canonicalURL:canonical};
 function get(key){if(volatileKeys[key])return memory[key]||null;try{var raw=localStorage.getItem(PREFIX+key);if(raw!==null){try{return JSON.parse(raw);}catch(_){return null;}}}catch(_){return memory[key]||null;}return memory[key]||null;}
 function put(key,value){memory[key]=value;try{localStorage.setItem(PREFIX+key,JSON.stringify(value));delete volatileKeys[key];return true;}catch(_){volatileKeys[key]=true;return false;}}
