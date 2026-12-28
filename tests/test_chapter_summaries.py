@@ -71,25 +71,25 @@ class SummaryOutputTests(unittest.TestCase):
         if not gated:
             self.assertIn(body_start + chapter['bodyHtml'] + '</div>', body)
 
-    def assert_toc(self, body, chapters):
-        for removed in ('class="book-story"', 'id="book-story-text"', 'id="book-story-toggle"'):
-            self.assertNotIn(removed, body)
+    def assert_toc(self, body, book, chapters, gated=False):
+        for summary_markup in ('id="toc-summaries"', 'class="toc-summary', '顯示章節摘要（含劇透）'):
+            self.assertNotIn(summary_markup, body)
         details = '<div class="book-sidebar__top">'
         action = '<div class="book-reading-action">'
-        self.assertEqual(body.count(action), body.count(details))
-        if details in body:
-            self.assertRegex(body, r'<div class="book-latest-note">[^<]*</div></div></div>' + action)
+        story = '<div class="book-story">'
+        story_text = '<p id="book-story-text" class="book-story-text">'
+        story_button = '<button id="book-story-toggle" type="button" class="text-action" aria-expanded="false" aria-controls="book-story-text" hidden>展開</button>'
+        self.assertEqual(body.count('class="age-gate"'), int(gated))
+        for markup in (details, action, story, story_text, story_button):
+            self.assertEqual(body.count(markup), int(not gated))
+        if not gated:
+            synopsis = build.esc(book.get('storyBlurb') or book['synopsis'])
+            introduction = story + story_text + synopsis + '</p>' + story_button + '</div>'
+            self.assertRegex(body, r'<div class="book-latest-note">[^<]*</div></div></div>'
+                             + re.escape(introduction + action))
         rows = re.findall(r'<li class="chapter-item"[^>]*data-chapter="([^"]+)"[^>]*>(.*?)</li>', body, re.S)
         self.assertEqual([slug for slug, _ in rows], [ch['slug'] for ch in chapters])
-        panel = '</a><div class="toc-summary" data-nosnippet hidden>'
-        switch = '<input id="toc-summaries" type="checkbox" autocomplete="off">顯示章節摘要（含劇透）'
-        self.assertEqual(body.count('id="toc-summaries"'), int(any(ch['summaryExclusion'] is None for ch in chapters)))
-        for ch, (_, row) in zip(chapters, rows):
-            if ch['summaryExclusion'] is None:
-                self.assertIn(panel + build.esc(ch['summary']) + '</div>', row)
-                self.assertIn(switch, body)
-            else:
-                self.assertNotIn('class="toc-summary"', row)
+        for _, row in rows:
             self.assertIn('class="chapter-link"', row)
             self.assertIn('class="read-badge"', row)
 
@@ -98,10 +98,11 @@ class SummaryOutputTests(unittest.TestCase):
             page = self.pages[build.url(book)]
             ordered = sorted(book['chapters'], key=lambda ch: ch['ageRestricted'])
             public = [ch for ch in ordered if not ch['ageRestricted']]
-            self.assert_toc(page['unlocked']['body'], ordered)
-            self.assert_toc(page['default']['body'], public)
+            gated = book['ageRestricted'] or not public
+            self.assert_toc(page['unlocked']['body'], book, ordered)
+            self.assert_toc(page['default']['body'], book, [] if gated else public, gated=gated)
             if 'prompt' in page:
-                self.assert_toc(page['prompt']['body'], [])
+                self.assert_toc(page['prompt']['body'], book, [], gated=True)
             for chapter in ordered:
                 route = build.url(book, chapter)
                 with self.subTest(route=route):
@@ -123,6 +124,14 @@ class SummaryOutputTests(unittest.TestCase):
             chapter = next(ch for ch in by_book[book]['chapters'] if ch['slug'] == slug)
             self.assertEqual(chapter['summaryExclusion'], reason)
 
+    def test_book_story_blurb_and_synopsis_fallback(self):
+        template = self.data['books'][0]
+        chapters = sorted(template['chapters'], key=lambda ch: ch['ageRestricted'])
+        for story_blurb in ('作品簡介 <新> & "書"', ''):
+            with self.subTest(story_blurb=story_blurb):
+                book = dict(template, storyBlurb=story_blurb, synopsis='後備簡介 <原> & "書"')
+                self.assert_toc(build.book_view(book), book, chapters)
+
     def test_large_and_mixed_toc(self):
         book = next(b for b in self.data['books'] if b['slug'] == 'before-we-became-us')
         template = book['chapters'][0]
@@ -130,18 +139,23 @@ class SummaryOutputTests(unittest.TestCase):
         chapters = [dict(template, slug=f'chapter-{i:03}', chapterNumber=i,
                          volume='一' if i < 51 else '二', order=i, summary=summary,
                          summaryExclusion=None, ageRestricted=(i == 101)) for i in range(1, 102)]
+        restricted_summary = '18+ 章節專用摘要 <秘密> & "文字"'
+        chapters[-1]['summary'] = restricted_summary
         book = build.summarize_book(book, chapters)
-        self.assert_toc(build.book_view(book), chapters)
+        self.assert_toc(build.book_view(book), book, chapters)
         ordinary = build.projection(dict(site=self.data['site'], books=[book]), ordinary=True)['books'][0]
-        self.assert_toc(build.book_view(ordinary), chapters[:-1])
+        self.assert_toc(build.book_view(ordinary), ordinary, chapters[:-1])
         with_no_public_summaries = build.summarize_book(book, [dict(chapters[0], summaryExclusion='empty'), chapters[-1]])
-        self.assert_reader(build.chapter_view(with_no_public_summaries, 1), chapters[-1])
         pages = build.make_pages(dict(site=self.data['site'], books=[with_no_public_summaries], hasRestricted=True))
         toc = pages[build.url(book)]
-        self.assert_toc(toc['default']['body'], with_no_public_summaries['chapters'][:1])
-        self.assertNotIn(build.esc(summary), toc['default']['body'])
-        self.assert_toc(toc['unlocked']['body'], with_no_public_summaries['chapters'])
-        self.assert_toc(toc['prompt']['body'], [])
+        self.assert_toc(toc['default']['body'], book, with_no_public_summaries['chapters'][:1])
+        self.assert_toc(toc['unlocked']['body'], book, with_no_public_summaries['chapters'])
+        self.assert_toc(toc['prompt']['body'], book, [], gated=True)
+        for frame in ('default', 'unlocked', 'prompt'):
+            self.assertNotIn(build.esc(restricted_summary), toc[frame]['body'])
+        reader = pages[build.url(book, chapters[-1])]
+        self.assert_reader(reader['default']['body'], chapters[-1], gated=True)
+        self.assert_reader(reader['unlocked']['body'], chapters[-1])
 
 
 if __name__ == '__main__':
