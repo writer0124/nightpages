@@ -72,6 +72,13 @@ class SummaryOutputTests(unittest.TestCase):
             self.assertIn(body_start + chapter['bodyHtml'] + '</div>', body)
 
     def assert_toc(self, body, chapters):
+        for removed in ('class="book-story"', 'id="book-story-text"', 'id="book-story-toggle"'):
+            self.assertNotIn(removed, body)
+        details = '<div class="book-sidebar__top">'
+        action = '<div class="book-reading-action">'
+        self.assertEqual(body.count(action), body.count(details))
+        if details in body:
+            self.assertRegex(body, r'<div class="book-latest-note">[^<]*</div></div></div>' + action)
         rows = re.findall(r'<li class="chapter-item"[^>]*data-chapter="([^"]+)"[^>]*>(.*?)</li>', body, re.S)
         self.assertEqual([slug for slug, _ in rows], [ch['slug'] for ch in chapters])
         panel = '</a><div class="toc-summary" data-nosnippet hidden>'
