@@ -16,6 +16,7 @@ import re
 import shutil
 import stat
 import tempfile
+import unicodedata
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -111,6 +112,63 @@ def md_to_html(text, title='', sections=None, linkmap=None):
             result.append('<p>' + '<br>'.join(inline(v, linkmap) for v in block.splitlines()) + '</p>')
     if sections and section_index != len(sections): raise ValueError('Section headings do not match source')
     return '\n'.join(result)
+
+
+def normalized_summary_text(text):
+    text = unicodedata.normalize('NFKC', html.unescape(text)).casefold()
+    return ''.join(char for char in text if not char.isspace() and not unicodedata.category(char).startswith('P'))
+
+
+NUMBERED_CHAPTER_TITLE = r'(?:序幕|第[\d一二三四五六七八九十百千零〇兩]+部)?第[\d一二三四五六七八九十百千零〇兩]+章(.+)'
+
+
+def normalized_html_text(markup):
+    return normalized_summary_text(re.sub(r'<[^>]+>', '', markup))
+
+
+def summary_openings(body, titles, chapter_name):
+    yield body
+    first, separator, rest = body.partition('\n')
+    if separator:
+        heading = normalized_html_text(first)
+        # A standalone heading may use Chinese numerals where the exported title uses digits.
+        heading_match = re.fullmatch(NUMBERED_CHAPTER_TITLE, heading)
+        if heading and (heading in titles or (heading_match and heading_match[1] == chapter_name)):
+            yield rest
+
+
+def summary_exclusion(book, chapter):
+    label = normalized_summary_text(chapter['chapterLabel'])
+    title = normalized_summary_text(chapter['title'])
+    prologue_labels = ('序幕', '序章')
+    prologue = re.fullmatch(r'(?:《[^》]+》\s*)?(?:序幕|序章)(?:(?:\s*[:：·・—–-]\s*|\s+)(.*))?', chapter['title'].strip())
+    if label in prologue_labels or title in prologue_labels or (
+            prologue and not re.match(r'第\s*[\d一二三四五六七八九十百千零〇兩]+\s*章', prologue[1] or '')):
+        return 'prologue'
+    if len(book['chapters']) == 1 and book['category'].strip() in ('短篇', '短篇小說'):
+        return 'standalone-short'
+    summary = normalized_summary_text(chapter['summary'])
+    if not summary:
+        return 'empty'
+    authored_title = normalized_summary_text(re.sub(r'^《[^》]+》\s*', '', chapter['title']))
+    numbered = re.fullmatch(NUMBERED_CHAPTER_TITLE, authored_title)
+    chapter_name = numbered[1] if numbered else ''
+    titles = {title, label, authored_title, chapter_name}
+    if summary in titles:
+        return 'title-only'
+    # Allow at most three changed trailing characters after a substantial exact match.
+    tolerance = min(3, len(summary) // 25)
+    prefix = summary[:-tolerance] if len(summary) >= 32 else summary
+    short_excerpt = 8 <= len(summary) < 16 and re.fullmatch(r'[\u3400-\u9fff]+', summary) and chapter['summary'].rstrip().endswith(('…', '...'))
+    if len(summary) < 16 and not short_excerpt:
+        return None
+    for opening in summary_openings(chapter['bodyHtml'], titles, chapter_name):
+        if len(summary) >= 16 and normalized_html_text(opening).startswith(prefix):
+            return 'opening-excerpt'
+        first = opening.partition('\n')[0]
+        if short_excerpt and first.startswith('<p>') and normalized_html_text(first) == summary:
+            return 'opening-excerpt'
+    return None
 
 
 def text_field(meta, field, path, default=None):
@@ -515,6 +573,7 @@ def load_site_data(root=ROOT, release=False, private_content=None):
     for book in books:
         for ch in book['chapters']:
             ch['bodyHtml'] = md_to_html(ch.pop('_body'), ch['title'], ch['sectionHeadings'], linkmap)
+            ch['summaryExclusion'] = summary_exclusion(book, ch)
     assign_recommendations(books, site['recommendations'])
     return projection(dict(site=site, books=books))
 
@@ -710,6 +769,7 @@ def book_view(book, concealed=False):
     latest = a(url(book, entry_chapters[-1]), '最新一' + esc(book['chapterUnit']), 'text-action toc-latest') if book['chapterCount'] > 1 else ''
     search = '<div id="toc-search-panel" class="toc-search-panel" hidden><label for="toc-search">輸入章號或章名</label><input id="toc-search" class="toc-input" type="search" placeholder="例如 87 或章名" autocomplete="off"><p id="toc-status" class="toc-status" role="status"></p></div>' if controls else ''
     rows = []
+    has_summaries = False
     previous_volume = None
     display_chapters = sorted(book['chapters'], key=lambda ch: ch['ageRestricted']) if mixed else book['chapters']
     group = 0
@@ -726,11 +786,18 @@ def book_view(book, concealed=False):
         previous_volume = volume
         number = str(ch['chapterNumber']).zfill(2) if ch['chapterNumber'] else ch['chapterLabel']
         label = '<span class="chapter-link__main"><span class="chapter-num">' + esc(number) + '</span><span class="chapter-title">' + esc(ch['title']) + '</span></span><span class="chapter-date">' + ch['updatedAt'] + '</span>' + private_preview_tag(ch) + '<span class="read-badge" hidden>已讀</span><span class="last-read-badge" hidden>上次讀到</span>'
-        rows.append('<li class="chapter-item" data-group="' + str(group) + '" data-restricted="' + str(ch['ageRestricted']).lower() + '" data-volume="' + esc(volume) + '" data-book="' + esc(book['slug']) + '" data-chapter="' + esc(ch['slug']) + '" data-order="' + esc(ch['chapterNumber'] or '') + '" data-title="' + esc(ch['title']) + '">' + a(url(book, ch), label, 'chapter-link') + (section_nav(book, ch) if mixed else '') + '</li>')
+        summary = ''
+        if ch['summaryExclusion'] is None:
+            summary = '<div class="toc-summary" data-nosnippet hidden>' + esc(ch['summary']) + '</div>'
+            has_summaries = True
+        rows.append('<li class="chapter-item" data-group="' + str(group) + '" data-restricted="' + str(ch['ageRestricted']).lower() + '" data-volume="' + esc(volume) + '" data-book="' + esc(book['slug']) + '" data-chapter="' + esc(ch['slug']) + '" data-order="' + esc(ch['chapterNumber'] or '') + '" data-title="' + esc(ch['title']) + '">' + a(url(book, ch), label, 'chapter-link') + summary + (section_nav(book, ch) if mixed else '') + '</li>')
+    if has_summaries:
+        controls += '<label class="toc-summary-toggle js-only"><input id="toc-summaries" type="checkbox" autocomplete="off">顯示章節摘要（含劇透）</label>'
     synopsis = esc(book.get('storyBlurb') or book['synopsis'])
     primary = a(url(book, entry_chapters[0]) + '?start=1', '開始閱讀', 'btn btn--primary book-reading-link', 'data-book="' + esc(book['slug']) + '" data-ordinary-only="' + str(mixed).lower() + '"')
     author = '<p class="author-card">' + esc(book['author']['bio']) + '</p>' if book['author']['bio'] else ''
-    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><div class="book-story"><p id="book-story-text" class="book-story-text">{synopsis}</p><button id="book-story-toggle" type="button" class="text-action" aria-expanded="false" aria-controls="book-story-text" hidden>展開</button></div><div class="book-reading-action">{primary}<p class="book-resume-note" data-book="{esc(book['slug'])}" hidden></p></div>{author}</aside><section class="book-toc" aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">章節目錄</h2><div class="toc-heading-actions">{latest}{controls}</div></div>{age_entry(True) if concealed else ''}{search}{''.join(section_nav(book,ch) for ch in book['chapters']) if not mixed else ''}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{''.join(rows)}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>{offline_controls(book)}{discussion_section(book)}'''
+    share = '<div class="share-row"><button class="tool-btn" type="button" data-action="copy-link" data-copy-scope="book">複製本書固定連結</button></div>'
+    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / <span aria-current="page">《{esc(book['title'])}》</span></nav><div class="book-layout"><aside class="book-sidebar"><div class="book-sidebar__top">{plate(book)}<div class="book-info"><h1 class="hero-title">{esc(book['title'])}</h1><div class="hero-byline">公開署名：{esc(book['author']['penName'])}</div><div class="book-latest-note">共 {book['chapterCount']} {esc(book['chapterUnit'])} ・ 更新於 {book['updatedAt']}</div></div></div><div class="book-story"><p id="book-story-text" class="book-story-text">{synopsis}</p><button id="book-story-toggle" type="button" class="text-action" aria-expanded="false" aria-controls="book-story-text" hidden>展開</button></div><div class="book-reading-action">{primary}<p class="book-resume-note" data-book="{esc(book['slug'])}" hidden></p></div>{author}</aside><section class="book-toc" aria-labelledby="toc-heading"><div class="section-head"><h2 id="toc-heading" class="section-title">章節目錄</h2><div class="toc-heading-actions">{latest}{controls}</div></div>{age_entry(True) if concealed else ''}{search}{''.join(section_nav(book,ch) for ch in book['chapters']) if not mixed else ''}<ol id="chapter-list" class="chapter-list" data-unit="{esc(book['chapterUnit'])}">{''.join(rows)}</ol><div id="toc-empty" class="empty-state" hidden>找不到符合條件的章節。</div></section></div>{offline_controls(book)}{share}{discussion_section(book)}'''
 
 
 def section_nav(book, chapter):
@@ -748,13 +815,16 @@ def speech_rate_options(compact=False):
 
 
 def speech_controls():
-    return '<div class="reading-tools"><button type="button" class="btn btn--quiet" data-action="speech-open" aria-expanded="false">朗讀</button></div><section class="speech-controls" aria-label="本章朗讀設定" hidden><div class="speech-settings" data-speech="settings"><div class="speech-row"><button type="button" class="btn btn--quiet" data-speech="play">朗讀本章</button><button type="button" class="btn btn--quiet" data-speech="pause">暫停</button><button type="button" class="btn btn--quiet" data-speech="stop">停止</button><button type="button" class="text-action" data-action="speech-close">關閉朗讀</button></div><div class="speech-row"><label>聲音 <select data-speech="voice" aria-label="本機中文聲音"></select></label><label>速度 <select data-speech="rate" aria-label="朗讀速度">'+speech_rate_options()+'</select></label><button type="button" class="text-action" data-speech="retry">重新檢查聲音</button></div><div class="speech-row"><label>起始段落 <select data-speech="initial-paragraph" aria-label="起始朗讀段落"></select></label><button type="button" class="btn btn--quiet" data-speech="initial-seek">從這段朗讀</button></div><p data-speech="status" role="status"></p></div><div class="speech-toolbar" data-speech="toolbar" role="region" aria-label="朗讀控制" hidden><div class="speech-toolbar-row"><button type="button" class="btn btn--quiet" data-speech="toggle">暫停</button><button type="button" class="btn btn--quiet" data-speech="choose" aria-expanded="false">選段</button><select class="speech-toolbar-rate" data-speech="toolbar-rate" aria-label="朗讀速度">'+speech_rate_options(compact=True)+'</select><button type="button" class="btn btn--quiet" data-speech="exit" aria-label="結束朗讀">結束</button></div><div class="speech-picker" data-speech="picker" hidden><p data-speech="position" class="speech-position"></p><label>選擇朗讀段落 <select data-speech="paragraph" aria-label="選擇朗讀段落"></select></label><div class="speech-row"><button type="button" class="btn btn--quiet" data-speech="seek">從這段朗讀</button><button type="button" class="text-action" data-speech="picker-close">取消選段</button></div></div></div></section>'
+    return '<section class="speech-controls" aria-label="本章朗讀設定" hidden><div class="speech-settings" data-speech="settings"><div class="speech-row"><button type="button" class="btn btn--quiet" data-speech="play">朗讀本章</button><button type="button" class="btn btn--quiet" data-speech="pause">暫停</button><button type="button" class="btn btn--quiet" data-speech="stop">停止</button><button type="button" class="text-action" data-action="speech-close">關閉朗讀</button></div><div class="speech-row"><label>聲音 <select data-speech="voice" aria-label="本機中文聲音"></select></label><label>速度 <select data-speech="rate" aria-label="朗讀速度">'+speech_rate_options()+'</select></label><button type="button" class="text-action" data-speech="retry">重新檢查聲音</button></div><div class="speech-row"><label>起始段落 <select data-speech="initial-paragraph" aria-label="起始朗讀段落"></select></label><button type="button" class="btn btn--quiet" data-speech="initial-seek">從這段朗讀</button></div><p data-speech="status" role="status"></p></div><div class="speech-toolbar" data-speech="toolbar" role="region" aria-label="朗讀控制" hidden><div class="speech-toolbar-row"><button type="button" class="btn btn--quiet" data-speech="toggle">暫停</button><button type="button" class="btn btn--quiet" data-speech="choose" aria-expanded="false">選段</button><select class="speech-toolbar-rate" data-speech="toolbar-rate" aria-label="朗讀速度">'+speech_rate_options(compact=True)+'</select><button type="button" class="btn btn--quiet" data-speech="exit" aria-label="結束朗讀">結束</button></div><div class="speech-picker" data-speech="picker" hidden><p data-speech="position" class="speech-position"></p><label>選擇朗讀段落 <select data-speech="paragraph" aria-label="選擇朗讀段落"></select></label><div class="speech-row"><button type="button" class="btn btn--quiet" data-speech="seek">從這段朗讀</button><button type="button" class="text-action" data-speech="picker-close">取消選段</button></div></div></div></section>'
 
 
-def article_summary(chapter):
-    summary=chapter.get('summary','')
-    if not summary.strip(): return ''
-    return '<section class="article-summary" aria-labelledby="article-summary-heading"><h2 id="article-summary-heading">文章簡介</h2><p>'+esc(summary)+'</p></section>'
+def reading_tools(chapter):
+    toggle = panel = ''
+    if chapter['summaryExclusion'] is None:
+        toggle = '<button type="button" class="text-action js-only" data-action="chapter-summary" aria-expanded="false" aria-controls="chapter-summary"><span class="chapter-summary-arrow" aria-hidden="true"></span>本章摘要（含劇透）</button>'
+        panel = '<div id="chapter-summary" class="chapter-summary" data-nosnippet hidden>' + esc(chapter['summary']) + '</div>'
+    speech = '<button type="button" class="text-action" data-action="speech-open" aria-expanded="false"><span aria-hidden="true">🔊</span> 朗讀</button>'
+    return '<div class="reading-tools">' + toggle + speech + '</div>' + panel + speech_controls()
 
 
 def private_preview_tag(chapter):
@@ -787,7 +857,7 @@ def chapter_view(book, index, ordinary=False):
     next_chapter = book['chapters'][index + 1] if index + 1 < book['chapterCount'] else None
     nxt = a(url(book, book['chapters'][index + 1]), '下一章（18+）→' if ordinary and book['chapters'][index + 1]['ageRestricted'] else '下一章 →', 'btn btn--primary') if index + 1 < book['chapterCount'] else '<span class="chapter-nav__disabled">已是最新一章</span>'
     demo = '（示範佔位）' if ch['isDemo'] else ''
-    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / {a(url(book), '《' + esc(book['title']) + '》')} / <span aria-current="page">{esc(ch['chapterLabel'])}</span></nav><article class="reader-article" data-book="{esc(book['slug'])}" data-chapter="{esc(ch['slug'])}"><header class="reader-header-meta">{a(url(book), '《' + esc(book['title']) + '》・' + esc(ch['volume']), 'reader-book-label')}<h1 class="reader-chapter-title">{esc(ch['title'])}</h1><div class="reader-chapter-info"><span>署名：{esc(book['author']['penName'])}</span><span>{'私人收錄' if ch.get('privatePreview') else '更新'}：{ch['updatedAt']}</span>{private_preview_tag(ch)}<span>約 {ch['charCount']} 字{demo}</span></div></header>{article_summary(ch)}{speech_controls()}{section_nav(book,ch)}<div class="reader-body">{ch['bodyHtml']}</div></article>{next_chapter_callout(book,next_chapter,ordinary)}<hr class="reader-divider"><nav class="chapter-nav" aria-label="章節翻頁導覽">{prev}{a(url(book), '目錄', 'btn btn--quiet')}{nxt}</nav><div class="reading-state"><button type="button" class="btn btn--quiet" data-action="toggle-read">標為已讀</button><span class="reading-state-status" role="status"></span></div><div class="share-row"><button class="tool-btn" type="button" data-action="copy-link">複製本章固定連結</button></div>{discussion_section(book)}'''
+    return f'''<nav class="breadcrumb" aria-label="位置導覽">{a('/', '書架')} / {a(url(book), '《' + esc(book['title']) + '》')} / <span aria-current="page">{esc(ch['chapterLabel'])}</span></nav><article class="reader-article" data-book="{esc(book['slug'])}" data-chapter="{esc(ch['slug'])}"><header class="reader-header-meta">{a(url(book), '《' + esc(book['title']) + '》・' + esc(ch['volume']), 'reader-book-label')}<h1 class="reader-chapter-title">{esc(ch['title'])}</h1><div class="reader-chapter-info"><span>署名：{esc(book['author']['penName'])}</span><span>{'私人收錄' if ch.get('privatePreview') else '更新'}：{ch['updatedAt']}</span>{private_preview_tag(ch)}<span>約 {ch['charCount']} 字{demo}</span></div></header>{reading_tools(ch)}{section_nav(book,ch)}<div class="reader-body">{ch['bodyHtml']}</div></article>{next_chapter_callout(book,next_chapter,ordinary)}<hr class="reader-divider"><nav class="chapter-nav" aria-label="章節翻頁導覽">{prev}{a(url(book), '目錄', 'btn btn--quiet')}{nxt}</nav><div class="reading-state"><button type="button" class="btn btn--quiet" data-action="toggle-read">標為已讀</button><span class="reading-state-status" role="status"></span></div><div class="share-row"><button class="tool-btn" type="button" data-action="copy-link">複製本章固定連結</button></div>{discussion_section(book)}'''
 
 
 def age_gate():
