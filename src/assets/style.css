@@ -1286,11 +1286,7 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 
 
 /* 作品頁讓閱讀入口和章節保持連續，附加功能置於章節之後。 */
-.book-story { margin: 1.15rem 0 1.4rem; }
-.book-story-text { margin: 0; line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
-.book-story-text--collapsed { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.book-story .text-action { margin-top: 0.25rem; min-height: 44px; }
-.book-reading-action { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+.book-reading-action { margin-top: 1rem; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
 .book-reading-link { width: 100%; }
 .book-resume-note { margin: 0; color: var(--ink-secondary); font-size: 0.82rem; overflow-wrap: anywhere; }
 .toc-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
