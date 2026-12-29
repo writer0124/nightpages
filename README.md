@@ -41,9 +41,9 @@
 
 正式網站 `https://writer0124.github.io/nightpages/` 使用 GoatCounter。登入 <https://nightpages.goatcounter.com/> 查看流量、熱門作品／章節和來源網域；報表保持私人、逐筆瀏覽紀錄保持關閉，網站不顯示公開計數器。首次發布前在 GoatCounter 設定核對報表權限。
 
-統計預設停用。讀者在頁尾按「啟用造訪統計」後，符合該次建置的公開 HTTPS 來源及路徑範圍的 `--release` 公開頁，才會從下次造訪起傳送固定頁面路徑、標題及外站來源網域。選擇存於目前瀏覽器，可隨時撤回，全球私隱控制訊號（GPC）優先。18+ 目錄與章節在年齡確認前後均停用統計。[官方計數介面](https://www.goatcounter.com/help/pixel)、[私隱說明](https://www.goatcounter.com/help/privacy)。
+符合該次建置的公開 HTTPS 來源及路徑範圍的 `--release` 公開頁預設啟用統計，傳送固定頁面路徑、標題及外站來源網域。讀者可在頁尾停用或重新啟用，選擇存於目前瀏覽器。仍存有舊版停用紀錄的瀏覽器會維持停用。較早版本已刪除的撤回紀錄無法辨識，該瀏覽器會套用目前預設，可在頁尾重新停用。全球私隱控制訊號（GPC）優先。18+ 目錄與章節在年齡確認前後均停用統計。[官方計數介面](https://www.goatcounter.com/help/pixel)、[私隱說明](https://www.goatcounter.com/help/privacy)。
 
-本機、單檔預覽及離線提示頁不統計；離線造訪不補送，服務被擋亦不影響閱讀。數據由啟用後開始，依 GoatCounter Sessions 規則合併同工作階段重複到訪同一路徑，不是精確人數或完讀率。[訪次說明](https://www.goatcounter.com/help/sessions)。
+本機、單檔預覽及離線提示頁不統計。離線造訪不補送，服務被擋亦不影響閱讀。GoatCounter 按工作階段合併同一路徑的重複造訪。報表呈現造訪次數。[訪次說明](https://www.goatcounter.com/help/sessions)。
 
 如要全站停用統計，將 `build.py` 的 `GOATCOUNTER_ENDPOINT` 設為空字串，重建並手動發布。此公開接收網址無需 API 密鑰。
 
@@ -71,7 +71,7 @@ python serve.py --release --base-path /
 
 `--public-base` 接受 Unicode 主機名，例如 `https://夜行紙頁.香港/`，並將主機名轉為 ASCII（Punycode）。每次建置會替換本機 `dist-release` 和 `preview-release.html`。這組指令只用於產生和驗證本機輸出，正式站目前仍使用 GitHub Pages 的專案網址。
 
-正式遷移前，保存現行公開版本的備份，並請讀者在舊網址從「我的書單」匯出 JSON，切換後在新網址匯入。瀏覽器的統計同意、PWA 離線快取、個人閱讀設定與逐章進度分屬不同來源，無法自動轉移。讀者可以在新網址重新選擇是否同意統計、儲存離線作品及設定閱讀偏好。以前下載的行事曆提醒仍保留當時的作品網址。
+正式遷移前，保存現行公開版本的備份，並請讀者在舊網址從「我的書單」匯出 JSON，切換後在新網址匯入。瀏覽器的統計偏好、PWA 離線快取、個人閱讀設定與逐章進度分屬不同來源，無法自動轉移。讀者可在新網址調整統計偏好、儲存離線作品及設定閱讀偏好。以前下載的行事曆提醒仍保留當時的作品網址。
 
 公開原碼只含本站目前已確認378篇、九封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
 
