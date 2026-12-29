@@ -641,12 +641,24 @@ def actions(book):
     return '<div class="action-row">' + resume + start + '<div data-catalog-wanted></div>' + more + '</div>'
 
 
-def discussion_section(book, shared_threads=False):
+def discussion_section(book, shared_threads=False, collapsed=False):
     links = book.get('discussionLinks', {})
     if not links:
         return ''
-    anchors = ''.join(a(esc(links[key]), '<svg class="discussion-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + DISCUSSION_ICON_PATHS[key] + '</svg><span>到 ' + label + (' 共用串留言' if key == 'threads' and shared_threads else ' 留言') + '</span>', 'discussion-link', 'target="_blank" rel="noopener noreferrer"')
+    def discussion_label(key, platform):
+        shared = key == 'threads' and shared_threads
+        if collapsed:
+            return platform + (' 共用串' if shared else ' 留言')
+        return '到 ' + platform + (' 共用串留言' if shared else ' 留言')
+
+    anchors = ''.join(a(esc(links[key]), '<svg class="discussion-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' + DISCUSSION_ICON_PATHS[key] + '</svg><span>' + discussion_label(key, label) + '</span>', 'discussion-link', 'target="_blank" rel="noopener noreferrer"')
                       for key, label in DISCUSSION_PLATFORMS.items() if key in links)
+    if collapsed:
+        icons = ''.join('<svg viewBox="0 0 24 24" focusable="false">' + DISCUSSION_ICON_PATHS[key] + '</svg>'
+                        for key in DISCUSSION_PLATFORMS if key in links)
+        return (f'<section class="discussion-section" aria-label="本作品讀後交流"><details>'
+                f'<summary>讀後交流<span class="reader-discussion__platforms" aria-hidden="true">{icons}</span>{folio_icon("chevron")}</summary>'
+                f'<div class="discussion-links">{anchors}</div></details></section>')
     return '<section class="discussion-section" aria-label="本作品讀後交流"><h2 class="section-title">讀後交流</h2><p class="discussion-invitation">讀到這裏，有甚麼想說？歡迎到以下貼文留言，分享你的閱讀感受。</p><div class="discussion-links">' + anchors + '</div></section>'
 
 
@@ -887,6 +899,7 @@ FOLIO_ICON_PATHS = {
     'right': '<path d="M4 12h15m-6-6 6 6-6 6"/>',
     'left': '<path d="M20 12H5m6-6-6 6 6 6"/>',
     'up': '<path d="M12 20V5m-6 6 6-6 6 6"/>',
+    'chevron': '<path d="m6 9 6 6 6-6"/>',
     'search': '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
     'audio': '<path d="M4 9v6h4l5 4V5L8 9H4m12 0a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
     'bookmark': '<path d="M6 4h12v16l-6-4-6 4V4Z"/>',
@@ -894,6 +907,7 @@ FOLIO_ICON_PATHS = {
     'window': '<path d="M5 3.5h14v17H5zm7 0v17M5 12h14"/><path fill="var(--folio-lamp)" stroke="none" d="M6.5 5H11v5.5H6.5z"/>',
     'save': '<path d="M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4"/>',
     'link': '<path d="m10 14 4-4m-6 4-1 1a3 3 0 1 0 4 4l3-3a3 3 0 0 0 0-4m2-2 1-1a3 3 0 1 0-4-4l-3 3a3 3 0 0 0 0 4"/>',
+    'share': '<path d="M12 15V3m-4 4 4-4 4 4M8 11H5v9h14v-9h-3"/>',
 }
 
 
@@ -1199,6 +1213,7 @@ def private_preview_tag(chapter):
 
 
 def next_chapter_callout(book, chapter, ordinary=False):
+    vignette = folio_vignette(book)
     if chapter is None:
         if book['category'] in ('短篇', '短篇小說'):
             message = '全文完'
@@ -1208,14 +1223,18 @@ def next_chapter_callout(book, chapter, ordinary=False):
             message = '已讀到最新一章'
         else:
             message = '本書目前收錄至此'
-        return '<p class="reader-latest">' + message + '</p>'
+        end_art_class = ' book-vignette--' + esc(book['slug']) if vignette else ''
+        return (f'<div class="reader-ending"><div class="folio-end-rule{end_art_class}" aria-hidden="true">'
+                f'{vignette}{folio_colophon("close")}</div><p class="reader-latest">{message}</p></div>')
     if ordinary and chapter['ageRestricted']:
         label = '<span class="next-chapter-label">下一章（18+）</span><span class="next-chapter-name">確認年齡後閱讀</span>'
     else:
         title = toc_chapter_title(book, chapter)
         context = ' ・ ' + esc(chapter['chapterLabel']) if chapter['chapterLabel'] and title != chapter['chapterLabel'] else ''
         label = '<span class="next-chapter-label">下一章' + context + '</span> <span class="next-chapter-name">' + esc(title) + '</span>'
-    return '<div class="next-chapter-callout">' + a(url(book, chapter), label + folio_icon('right')) + '</div>'
+    art = '<span class="next-chapter-art" aria-hidden="true">' + vignette + '</span>'
+    arrow = '<span class="next-chapter-arrow" aria-hidden="true">' + folio_icon('right') + '</span>'
+    return '<div class="next-chapter-callout">' + a(url(book, chapter), art + '<span class="next-chapter-text">' + label + '</span>' + arrow) + '</div>'
 
 
 def prologue_continuation(book):
@@ -1281,10 +1300,6 @@ def chapter_view(book, index, ordinary=False, recommendations=(), shared_threads
     prev_label = '上一章（18+）' if ordinary and previous and previous['ageRestricted'] else '上一章'
     prev = a(url(book, previous), folio_icon('left') + prev_label, 'tool-btn') if previous else ''
     next_chapter = book['chapters'][index + 1] if index + 1 < book['chapterCount'] else None
-    next_link = ''
-    if next_chapter:
-        next_label = '下一章（18+）' if ordinary and next_chapter['ageRestricted'] else '下一章'
-        next_link = a(url(book, next_chapter), next_label + folio_icon('right'), 'tool-btn chapter-nav__next')
     demo = '（示範佔位）' if ch['isDemo'] else ''
     title, chapter_label = reader_title(book, ch)
     source_title = duplicate_opening_title(book, ch, title)
@@ -1293,11 +1308,10 @@ def chapter_view(book, index, ordinary=False, recommendations=(), shared_threads
     continuation_target = f' data-folio-after-prologue="{continuation}"' if index == 1 and continuation else ''
     if continuation_target and decorate_rule:
         continuation_target += ' data-folio-prologue-rule'
-    next_callout = next_chapter_callout(book, next_chapter, ordinary)
+    continuation_link = ''
     if index == 0 and continuation and next_chapter and not next_chapter['ageRestricted']:
-        link = a(url(book, next_chapter) + '?after-prologue=1', '已讀序幕？接著讀第 1 章',
-                 'btn btn--quiet js-only next-chapter-continuation')
-        next_callout = f'<div class="next-chapter-options">{next_callout}{link}</div>'
+        continuation_link = a(url(book, next_chapter) + '?after-prologue=1', '略過重複的序幕，接讀第 1 章',
+                              'tool-btn js-only next-chapter-continuation')
     series = esc(book['title']) + (' ・ ' + esc(ch['volume']) if ch['volume'] else '')
     contents = chapter_contents_url(book, ch)
     series_link = a(contents, series, 'reader-book-label', 'data-chapter-contents') if title != book['title'] else ''
@@ -1305,8 +1319,6 @@ def chapter_view(book, index, ordinary=False, recommendations=(), shared_threads
     first = next((chapter for chapter in book['chapters'] if not ordinary or not chapter['ageRestricted']), None)
     from_start = (a(url(book, first) + '?start=1', '從頭讀', 'text-action reader-from-start',
                     'title="從本書第一章開始"') if first and first != ch else '')
-    vignette = folio_vignette(book)
-    end_art_class = ' book-vignette--' + esc(book['slug']) if vignette else ''
     byline = esc(book['author']['penName'])
     update_label = '私人收錄' if ch.get('privatePreview') else '更新'
     return f'''<article class="{article_class}" data-book="{esc(book['slug'])}" data-chapter="{esc(ch['slug'])}"{continuation_target}>
@@ -1323,15 +1335,21 @@ def chapter_view(book, index, ordinary=False, recommendations=(), shared_threads
       <button type="button" class="tool-btn folio-top" data-folio-top aria-label="回到章首" title="回到章首"><span class="folio-percent" aria-hidden="true">0%</span>{folio_icon('up')}</button>
     </div>
     <div class="reader-colophon">
-      <div class="folio-end-rule{end_art_class}" aria-hidden="true">{vignette}{folio_colophon('close')}</div>
-      {next_callout}
+      {next_chapter_callout(book, next_chapter, ordinary)}
+      {continuation_link}
+      <div class="reader-tools">
+        <nav class="chapter-nav" aria-label="章節翻頁導覽">{prev}{a(contents, folio_icon('contents') + '章節目錄', 'tool-btn chapter-nav__contents', 'data-chapter-contents')}</nav>
+        <details class="reading-state">
+          <summary class="tool-btn"><span>閱讀進度<span class="reading-state-status" role="status">尚未儲存</span></span>{folio_icon('chevron')}</summary>
+          <div class="reading-state-actions"><button type="button" class="tool-btn" data-action="toggle-read">標為已讀</button></div>
+        </details>
+      </div>
+      <p class="reader-progress-warning" hidden>閱讀進度未能儲存。關閉或重新開啟後可能遺失。</p>
       <div class="reader-end-actions">
-        <div class="reading-state js-only"><button type="button" class="tool-btn" data-action="toggle-read">標為已讀</button><span class="reading-state-status" role="status"></span></div>
-        <div class="share-row"><button class="tool-btn js-only" type="button" data-action="copy-link">{folio_icon('link')}複製本章固定連結</button></div>
+        <div class="share-row"><button class="tool-btn js-only" type="button" data-action="copy-link">{folio_icon('link')}複製本章固定連結</button><template data-reader-share-icon>{folio_icon('share')}</template></div>
       </div>
       {reader_recommendations(recommendations) if next_chapter is None else ''}
-      {discussion_section(book, shared_threads)}
-      <nav class="chapter-nav" aria-label="章節翻頁導覽">{prev}{a(contents, folio_icon('contents') + '章節目錄', 'tool-btn chapter-nav__contents', 'data-chapter-contents')}{next_link}</nav>
+      {discussion_section(book, shared_threads, collapsed=True)}
     </div>'''
 
 
