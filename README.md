@@ -1,5 +1,7 @@
 # 夜行紙頁
 
+這是未發布的獨立開發副本，可在本機建置及離線測試。
+
 [首頁推薦、書架短介、新書日期及發布指引](docs/book-recommendations.md)
 
 
@@ -7,9 +9,11 @@
 
 目前九書378篇：後來還有你40、成為我們之前84、習慣離開60、不必變成另一個人62、一生之遙20、各自回家1、有誰共鳴・續90、其18+分支10、有誰共鳴・再續目前1–11章。八書368篇可直接閱讀；18+分支公開書名及指定的警告版封面，簡介／目錄／正文需同分頁年齡確認。搜尋引擎可收錄獨立封面頁及封面圖，分支目錄與章節頁標示 noindex。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
 
+首頁可依書名、作者或類別搜尋。「今晚讀甚麼」沿用書架條件，按可讀時間和本機進度選書。分享書卡使用 Kazuhiko Arase 的 MIT 授權 `qrcode-generator` 2.0.4，本地程式在 `src/assets/library.qrcode.js`，以 `src/assets/masthead.webp` 和 `src/assets/vignettes/` 的窗景合成圖像。我的書單可匯出、匯入 JSON 備份，連載提供 RSS 和 `.ics` 行事曆檔。手機第一次連線開啟已公開的章節後，可離線重開該章與目錄；如需全書，請在目錄按「離線儲存」。
+
 ## 你自行上傳與發布
 
-本包是已發布網站的更新原碼，正式站為 https://writer0124.github.io/nightpages/ 。上傳更新後仍須手動執行發布流程。不要把ZIP本身當成網站內容上傳，也不要再包一層資料夾。
+現有正式站為 https://writer0124.github.io/nightpages/ 。如日後將此副本用於更新，上傳後仍須手動執行發布流程。不要把ZIP本身當成網站內容上傳，也不要再包一層資料夾。
 
 ### 建議：GitHub Desktop
 
@@ -37,11 +41,11 @@
 
 正式網站 `https://writer0124.github.io/nightpages/` 使用 GoatCounter。登入 <https://nightpages.goatcounter.com/> 查看流量、熱門作品／章節和來源網域；報表保持私人、逐筆瀏覽紀錄保持關閉，網站不顯示公開計數器。首次發布前在 GoatCounter 設定核對報表權限。
 
-統計只在 `--release` 多頁輸出的指定 HTTPS 主機及 `/nightpages/` 範圍執行。只傳固定頁面路徑、頁面標題及外部來源網域；不傳網址查詢參數／錨點、完整來源網址、書籤、已讀標記、閱讀位置、正文或點擊事件。18+ 頁面的統計標題保持「18+ 年齡確認」，造訪不代表已確認年齡或讀完。瀏覽器／系統資訊由一般 HTTP 請求處理，不另送螢幕尺寸或讀者識別碼。[官方計數介面](https://www.goatcounter.com/help/pixel)、[私隱說明](https://www.goatcounter.com/help/privacy)。
+統計預設停用。讀者在頁尾按「啟用造訪統計」後，符合該次建置的公開 HTTPS 來源及路徑範圍的 `--release` 公開頁，才會從下次造訪起傳送固定頁面路徑、標題及外站來源網域。選擇存於目前瀏覽器，可隨時撤回，全球私隱控制訊號（GPC）優先。18+ 目錄與章節在年齡確認前後均停用統計。[官方計數介面](https://www.goatcounter.com/help/pixel)、[私隱說明](https://www.goatcounter.com/help/privacy)。
 
 本機、單檔預覽及離線提示頁不統計；離線造訪不補送，服務被擋亦不影響閱讀。數據由啟用後開始，依 GoatCounter Sessions 規則合併同工作階段重複到訪同一路徑，不是精確人數或完讀率。[訪次說明](https://www.goatcounter.com/help/sessions)。
 
-停用：將 `build.py` 的 `GOATCOUNTER_ENDPOINT` 設為空字串，重建並手動發布。這只是公開接收統計的網址，無需 API 密鑰。日後換域名／專案路徑，須同步更新 `src/assets/goatcounter.js` 的正式主機及 base 白名單。統計放在更新的共用 app.js，保留章節 HTML bytes，使 PWA 升級時可沿用已下載章節。
+如要全站停用統計，將 `build.py` 的 `GOATCOUNTER_ENDPOINT` 設為空字串，重建並手動發布。此公開接收網址無需 API 密鑰。
 
 ## 本機試跑及維護
 
@@ -55,6 +59,20 @@ python serve.py --release --base-path nightpages
 
 本機開啟 `http://127.0.0.1:8766/nightpages/`，或根路徑 `/`。server只綁127.0.0.1、只提供生成頁面；不提供原碼／作者設定。Ctrl+C停止。多頁dist-release是正式網址來源；額外產生的preview-release.html供單檔比較，不會上傳Pages artifact。
 
+### 試跑未來的自訂域名
+
+預設公開基址是 `https://writer0124.github.io/nightpages/`。要以 `https://nightpages.hk/` 產生 canonical、搜尋索引、書卡分享及 RSS，在本機執行以下指令，然後開啟 `http://127.0.0.1:8766/`。
+
+```sh
+python build.py --release --public-base https://nightpages.hk/
+python tools/verify_release.py --base-path / --public-base https://nightpages.hk/
+python serve.py --release --base-path /
+```
+
+`--public-base` 接受 Unicode 主機名，例如 `https://夜行紙頁.香港/`，並將主機名轉為 ASCII（Punycode）。每次建置會替換本機 `dist-release` 和 `preview-release.html`。這組指令只用於產生和驗證本機輸出，正式站目前仍使用 GitHub Pages 的專案網址。
+
+正式遷移前，保存現行公開版本的備份，並請讀者在舊網址從「我的書單」匯出 JSON，切換後在新網址匯入。瀏覽器的統計同意、PWA 離線快取、個人閱讀設定與逐章進度分屬不同來源，無法自動轉移。讀者可以在新網址重新選擇是否同意統計、儲存離線作品及設定閱讀偏好。以前下載的行事曆提醒仍保留當時的作品網址。
+
 公開原碼只含本站目前已確認378篇、九封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
 
 新增章節：在 `content/published/<書籍slug>/` 加一個Markdown，沿用現有front matter格式，明確填固定slug、正整數order／chapterNumber、原title、updatedAt、published:true、isDemo:false及ageRestricted。摘要summary可選。slug不跟隨改題變更，重複slug／章號／排序會報錯；重建自動更新目錄、最近更新及前後章。未發表或不擬公開的稿件不要放入這個公共repo，.gitignore不是保護。
@@ -63,6 +81,6 @@ python serve.py --release --base-path nightpages
 
 閱讀設定、日夜模式、段落書籤／上次讀到／已讀存於讀者瀏覽器；朗讀使用本機中文聲音，開啟章節時不會自動播放。若有下一章，本章朗讀完畢時會詢問是否繼續。選「是，繼續朗讀」會以相同的聲音和速度從下一章開頭朗讀，選「否，留在本章」則停止並留在原頁。末章或單篇作品不會詢問。未起播時沒有浮動控制；確認播放後提供固定底部同一行「暫停／繼續」、「選段」、速度及「結束」。兩處速度選單同步，瀏覽器會記住上次選擇的朗讀速度，換章或重新開啟後仍會沿用。播放中換速度會以新速度重讀當前短句，暫停時換速度仍保持暫停。選段以編號及段落文字開頭的原生選單操作，再按「從這段朗讀」才開始，不攔截正文點擊；明確選段時定位該段，正常播放不自動捲動，當前段落淡淡標示。暫停保留控制，離頁／切章／年齡撤回移除，返回不自動恢復。跳過未聽段落不會因音訊結束而標為已讀。多頁PWA可由讀者明確儲存整本供離線閱讀，快取可能被系統回收；單檔不註冊PWA。社交討論貼文網址可逐書填discussionLinks，沒有網址便不顯示，不代發貼文。
 
-驗證器依目前eligible內容自動計算路由及資源，未來加章不用手改頁數常數。它檢查release、年齡gate、封面bytes、全部內部連結／章節錨點、manifest／SW、根路徑及/nightpages/實際HTTP與MIME，不依賴私人來源或外部Python套件。
+驗證器依目前可發布的內容自動計算路由及資源，未來加章不用手改頁數常數。它檢查 release、年齡確認、封面、內部連結／章節錨點、manifest／Service Worker、公開網址及本機根路徑和指定子路徑的 HTTP 與 MIME。它只使用 Python 標準函式庫及公開內容。
 
 封面使用預先壓縮的 WebP。`book.json` 的 `coverImage` 指定 384 px 版本，`coverThumbnail` 指定 192 px 版本；手機與書架用縮圖，桌面較大的作品／續讀封面用 384 px。原始大圖另外保存；Python 建置直接複製這兩份本機檔案，毋須安裝圖片套件。新增封面亦可沿用 PNG／JPEG，未填縮圖時使用 `coverImage`。

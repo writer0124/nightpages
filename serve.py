@@ -13,13 +13,27 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
 
 
+def mount_prefix(base_path):
+    if base_path == '/':
+        return '/'
+    name = base_path.strip('/')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', name):
+        raise ValueError('base-path 須為 / 或單一安全目錄名稱')
+    return f'/{name}/'
+
+
 def make_handler(output, preview, base_path="nightpages"):
     output, preview = Path(output).resolve(), Path(preview).resolve()
-    base_path=base_path.strip('/')
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*',base_path):raise ValueError('base-path 須為單一安全目錄名稱')
-    aliases={'repo-name',base_path}
+    name = mount_prefix(base_path).strip('/')
+    aliases = ('repo-name', name) if name and name != 'repo-name' else ('repo-name',)
     class OutputHandler(SimpleHTTPRequestHandler):
-        extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.webmanifest':'application/manifest+json', '.js':'application/javascript', '.webp':'image/webp'}
+        extensions_map = {**SimpleHTTPRequestHandler.extensions_map, '.webmanifest':'application/manifest+json', '.js':'application/javascript', '.webp':'image/webp', '.xml':'application/xml'}
+        def guess_type(self, path):
+            file = Path(path)
+            if file.suffix == '.xml' and file.parent == output / 'feeds':
+                return 'application/rss+xml'
+            return super().guess_type(path)
+
         def translate_path(self, path):
             raw = unquote(urlsplit(path).path)
             segments = raw.split('/')
@@ -52,15 +66,20 @@ def main():
     parser = argparse.ArgumentParser(description='私人本機輸出預覽，只綁定 127.0.0.1')
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--release', action='store_true')
-    parser.add_argument('--base-path', default='nightpages', help='專案子路徑名稱，另保留 /repo-name/ 舊測試別名')
+    parser.add_argument('--base-path', default='nightpages', help='使用 / 或專案子路徑名稱，另保留 /repo-name/ 舊測試別名')
     args = parser.parse_args()
     output = ROOT / ('dist-release' if args.release else 'dist')
     if not (output / 'index.html').is_file():
         parser.error('請先執行 python build.py')
     preview = ROOT / ('preview-release.html' if args.release else 'preview.html')
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(output, preview, args.base_path))
+    try:
+        prefix = mount_prefix(args.base_path)
+    except ValueError as error:
+        parser.error(str(error))
+    server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(output, preview, prefix))
     print(f'私人預覽：http://127.0.0.1:{args.port}/', flush=True)
-    print(f'子路徑：http://127.0.0.1:{args.port}/{args.base_path.strip("/")}/', flush=True)
+    if prefix != '/':
+        print(f'子路徑：http://127.0.0.1:{args.port}{prefix}', flush=True)
     print(f'單檔：http://127.0.0.1:{args.port}/preview.html（也可直接開啟 HTML）', flush=True)
     try:
         server.serve_forever()
