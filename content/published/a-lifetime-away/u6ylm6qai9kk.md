@@ -107,7 +107,3 @@ summary: "一九七一年，建明在親戚食肆首次獨力做梅菜蒸肉餅�
 「鹹了，我還能這樣說嗎？」
 
 建明抱穩那摞碗。「能。別等我收了碟才說。」
-
-後備位置：
-
-https://writer0124.github.io/nightpages/index.html

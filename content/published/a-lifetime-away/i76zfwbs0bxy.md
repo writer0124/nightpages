@@ -112,8 +112,4 @@ summary: "同學結伴遠足，建明認錯岔路，志遠也搶著走在前頭�
 
 志遠喝完，把水壺放到腳邊。建明朝他挪近了一點，兩人並肩坐進那一小塊樹蔭裏，沒再看轉彎的地方。
 
-後備位置：
-
-[writer0124.github.io...](https://writer0124.github.io/nightpages/index.html)
-
 下一章：〈那句玩笑〉
