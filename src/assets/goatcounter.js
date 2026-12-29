@@ -15,15 +15,23 @@
 
     var privacySignal = navigator.globalPrivacyControl === true;
     var key = 'night_pages_statistics_enabled_v1';
+    var legacyOptOutKey = 'night_pages_statistics_opt_out';
     var pendingKey = 'night_pages_statistics_withdrawal_pending_v1';
     function saveWithdrawal() {
       try {
-        window.localStorage.removeItem(key);
-        if (window.localStorage.getItem(key) !== '1') return true;
-      } catch (_) {}
-      try {
         window.localStorage.setItem(key, '0');
         return window.localStorage.getItem(key) === '0';
+      } catch (_) { return false; }
+    }
+    function saveEnable() {
+      try {
+        window.localStorage.setItem(key, '1');
+        if (window.localStorage.getItem(key) !== '1') return false;
+        if (window.localStorage.getItem(legacyOptOutKey) === '1') {
+          window.localStorage.removeItem(legacyOptOutKey);
+          return window.localStorage.getItem(legacyOptOutKey) !== '1';
+        }
+        return true;
       } catch (_) { return false; }
     }
     function tabWithdrawalPending() {
@@ -35,8 +43,13 @@
     }
     var enabled = false;
     var storageAvailable = true;
-    try { enabled = !privacySignal && window.localStorage.getItem(key) === '1'; }
-    catch (_) { storageAvailable = false; }
+    if (!privacySignal) {
+      try {
+        var preference = window.localStorage.getItem(key);
+        enabled = (preference === null || preference === '1') &&
+          window.localStorage.getItem(legacyOptOutKey) !== '1';
+      } catch (_) { storageAvailable = false; }
+    }
     var tabProtected = !privacySignal && tabWithdrawalPending();
     var withdrawalPending = tabProtected && (enabled || !storageAvailable);
     if (tabProtected || window.NightPagesStatisticsDisabled) enabled = false;
@@ -47,7 +60,7 @@
       var notice = document.createElement('div');
       notice.id = 'analytics-notice';
       var detail = document.createElement('p');
-      detail.textContent = '造訪統計由讀者自願啟用。啟用後，公開頁會將本頁路徑、標題及來源網域傳送給 GoatCounter。可隨時在這裏撤回。';
+      detail.textContent = '公開頁預設會將本頁路徑、標題及外站來源網域傳送給 GoatCounter 作造訪統計。可隨時在這裏停用。';
       var toggle = document.createElement('button');
       toggle.type = 'button';
       toggle.className = 'text-action';
@@ -67,6 +80,7 @@
         }
       }
       toggle.addEventListener('click', function () {
+        if (privacySignal) return;
         if (enabled || withdrawalPending) {
           enabled = false;
           withdrawalPending = !saveWithdrawal();
@@ -79,13 +93,8 @@
           }
         } else {
           if (tabWithdrawalPending()) clearTabWithdrawal();
-          if (tabWithdrawalPending()) storageAvailable = false;
-          else {
-            try {
-              window.localStorage.setItem(key, '1');
-              enabled = true;
-            } catch (_) { storageAvailable = false; }
-          }
+          enabled = !tabWithdrawalPending() && saveEnable();
+          storageAvailable = enabled;
         }
         window.NightPagesStatisticsDisabled = !enabled;
         showPreference(enabled);

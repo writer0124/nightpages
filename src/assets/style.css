@@ -1223,9 +1223,14 @@ html[data-js="true"] .js-only:not([hidden]) { display: inline-flex !important; }
 .discussion-section, .follow-section { margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--border); }
 .discussion-invitation { margin-top: .65rem; color: var(--ink-secondary); line-height: 1.75; }
 .discussion-links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: .65rem; }
-.discussion-link, .follow-link { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; min-width: 44px; padding: .45rem 0; color: var(--accent); text-decoration: underline; text-underline-offset: .22em; overflow-wrap: anywhere; }
+.discussion-link, .follow-link { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; min-width: 44px; padding: .45rem 0; color: var(--accent); text-decoration: underline; text-underline-offset: .22em; overflow-wrap: normal; }
+.follow-link { white-space: nowrap; }
 .discussion-link:hover, .follow-link:hover { color: var(--ink); }
-.discussion-icon, .follow-icon { width: 1.25rem; height: 1.25rem; flex: 0 0 1.25rem; fill: currentColor; }
+.discussion-icon, .follow-icon { width: 1.25rem; height: 1.25rem; flex: 0 0 auto; fill: currentColor; }
+@media (min-width: 320px) and (max-width: 519px) {
+  .discussion-links { display: grid; }
+  .follow-section .discussion-links { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .75rem; }
+}
 
 /* Local book covers and source section navigation. */
 .bookplate--image { background-color: transparent; background-size: contain; background-repeat: no-repeat; background-position: center; aspect-ratio: 2 / 3; height: auto !important; min-height: 0; box-shadow: none; border-radius: 6px; }
@@ -1307,7 +1312,6 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 .book-toc .section-head { flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.7rem; }
 .toc-search-panel { margin-bottom: 0.8rem; }
 .toc-search-panel label { display: block; margin-bottom: 0.35rem; font-size: 0.84rem; color: var(--ink-secondary); }
-.toc-search-panel .toc-input { font-size: 1rem; }
 .toc-search-panel .toc-status { margin-top: 0.35rem; }
 .chapter-volume-heading { padding: 1.1rem 0 0.5rem; }
 .chapter-volume-heading h3 { margin: 0; font-size: 0.95rem; font-family: var(--font-serif); color: var(--ink-secondary); }
