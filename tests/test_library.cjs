@@ -446,6 +446,7 @@ async function run() {
       return JSON.parse(localStorage.getItem(key + slug + ':' + chapter))?.read === true &&
         JSON.parse(localStorage.getItem(key + 'last:' + slug))?.chapter === chapter;
     }, directRead);
+    assert.equal(await direct.locator('.reading-state-status').textContent(), '已讀');
     await direct.goto(base);
     const catchup = direct.locator('.home-resume-link');
     assert.equal(await catchup.getAttribute('aria-label'), '補讀《' + directRead.title + '》，' + directRead.first[1]);
@@ -749,8 +750,17 @@ async function run() {
     await page.getByRole('dialog').getByRole('link', {name: /^接續新章/}).click();
     const latestFollow = page.locator('.library-reader-follow [data-library-follow]');
     await latestFollow.getByText('新章 1', {exact: true}).waitFor();
+    const readerProgress = page.locator('.reader-tools .reading-state summary');
+    const chapterClear = page.getByRole('button', {name: '清除本書閱讀進度'});
+    assert.equal(await page.locator('[data-action="toggle-read"]').isVisible(), false);
+    assert.equal(await chapterClear.isVisible(), false);
+    await readerProgress.click();
     await page.locator('[data-action="toggle-read"]').click();
     await latestFollow.getByText('已追蹤', {exact: true}).waitFor();
+    assert.equal(await page.locator('.reading-state-status').textContent(), '已讀');
+    await chapterClear.click();
+    await page.getByRole('button', {name: '取消', exact: true}).click();
+    assert.equal(await page.locator('.reading-state-status').textContent(), '已讀');
     await page.goto(base);
     await openOptions();
     await serialBook.getByRole('button', {name: '已追蹤《習慣離開》'}).waitFor();
@@ -918,6 +928,30 @@ async function run() {
     await privatePage.getByRole('button', {name: '想讀', exact: true}).click();
     assert.equal(await privatePage.locator('.library-item').count(), 2);
     assert(await privatePage.getByRole('dialog').getByText('本機儲存不可用於寫入。', {exact: false}).isVisible());
+    await privatePage.goto(base + 'books/who-resonates-continuation/chapter-006/index.html');
+    const chapterTail = privatePage.locator('.reader-colophon');
+    const nextChapter = chapterTail.locator('a[href$="/chapter-007/index.html"]');
+    assert.equal(await nextChapter.count(), 1);
+    assert.match(await nextChapter.textContent(), /下一章.+下班的一桌/);
+    const discussionLinks = chapterTail.locator('.discussion-link:visible');
+    assert.equal(await discussionLinks.count(), 0);
+    await chapterTail.locator('.discussion-section summary').click();
+    assert.equal(await discussionLinks.count(), 4);
+    const progressToggle = privatePage.locator('.reader-tools .reading-state summary');
+    const readToggle = privatePage.locator('[data-action="toggle-read"]');
+    const failed = privatePage.locator('.reader-progress-warning');
+    const summaryStatus = privatePage.locator('.reading-state-status');
+    await progressToggle.click();
+    await readToggle.click();
+    await progressToggle.click();
+    assert.equal(await readToggle.isVisible(), false);
+    assert.equal(await summaryStatus.textContent(), '儲存失敗');
+    assert(await failed.isVisible());
+    await progressToggle.click();
+    await privatePage.getByRole('button', {name: '清除本書閱讀進度'}).click();
+    await privatePage.getByRole('button', {name: '確認清除進度'}).click();
+    assert.equal(await summaryStatus.textContent(), '尚未儲存');
+    assert.equal(await failed.isVisible(), false);
     await volatile.close();
 
     const unavailable = await browser.newContext();
