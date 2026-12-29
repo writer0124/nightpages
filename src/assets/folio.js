@@ -37,7 +37,7 @@
 
   function watchEndArt() {
     if (artObserver) artObserver.disconnect();
-    var art = document.querySelector('.folio-end-rule .folio-vignette');
+    var art = document.querySelector('.reader-colophon .folio-vignette');
     if (!art || art.hasAttribute('data-folio-visible')) return;
     if (!window.IntersectionObserver) {
       art.setAttribute('data-folio-visible', '');

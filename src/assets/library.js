@@ -416,7 +416,8 @@
     const control = button('清除本書閱讀進度', 'library-button');
     control.setAttribute('aria-haspopup', 'dialog');
     area.append(control);
-    anchor.after(area);
+    if (anchor.classList.contains('reading-state-actions')) anchor.append(area);
+    else anchor.after(area);
     control.addEventListener('click', () => {
       const session = openDialog(control, '清除本書閱讀進度',
         '這會移除此瀏覽器內《' + title + '》的上次閱讀位置和已讀紀錄。想讀、追蹤和離線副本仍可使用。',
@@ -523,8 +524,11 @@
   function addShare(container, slug, catalog = false) {
     const book = books.get(slug);
     if (!book?.publicURL || container.querySelector('.library-share-trigger')) return;
-    const control = button(catalog ? '分享' : '分享書卡', 'library-button library-share-trigger' + (catalog ? ' catalog-share' : ''));
+    const icon = container.querySelector('[data-reader-share-icon]');
+    const label = icon ? '分享全書書卡' : catalog ? '分享' : '分享書卡';
+    const control = button(label, 'library-button library-share-trigger' + (catalog ? ' catalog-share' : ''));
     if (catalog) control.setAttribute('aria-label', '分享《' + book.title + '》書卡');
+    if (icon) control.prepend(icon.content.cloneNode(true));
     control.setAttribute('aria-haspopup', 'dialog');
     control.addEventListener('click', () => openCard(control, slug, book));
     container.append(control);
@@ -1924,7 +1928,7 @@
       addRss(entry, latestBook);
     }
     const offline = main.querySelector('[data-library-privacy], .offline-controls');
-    const privacyAnchor = offline || main.querySelector('.reading-state') || bookActions;
+    const privacyAnchor = offline || main.querySelector('.reading-state-actions') || main.querySelector('.reading-state') || bookActions;
     const slug = primary?.dataset.book || article?.dataset.book || offline?.dataset.offlineBook;
     const title = books.get(slug)?.title || main.querySelector('.hero-title')?.textContent
       || main.querySelector('.reader-book-label')?.textContent.match(/《(.+?)》/)?.[1] || '這本作品';

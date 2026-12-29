@@ -220,11 +220,8 @@ function storeChapterExit(position){
   else delete state[CHAPTER_EXIT];
   try{history.replaceState(state,'');}catch(_){}
 }
-function note(text,stored){
+function noteStorage(stored){
   var message='閱讀進度未能儲存。關閉或重新開啟後可能遺失。';
-  var status=document.querySelector('.reading-state-status');
-  var statusText=stored===false?message:text;
-  if(status && status.textContent!==statusText)status.textContent=statusText;
   var alert=document.getElementById('reader-storage-alert');
   if(!alert)return;
   if(stored===false && !warningShown){
@@ -270,7 +267,18 @@ if(detail){
   }
 }
 var toc=document.querySelector('.last-read-note');if(toc){var item=lastByBook[toc.dataset.book];toc.hidden=!item;if(item){toc.textContent='上次讀到：';var a=document.createElement('a');a.textContent=item.title;a.href=item.href;toc.appendChild(a);}}
-if(active){var button=document.querySelector('[data-action="toggle-read"]');if(button)button.textContent=readState(active.book,active.chapter).read?'標為未讀':'標為已讀';}
+if(active){
+  var state=readState(active.book,active.chapter);
+  var failed=!!(volatileKeys[active.book+':'+active.chapter]||volatileKeys['last:'+active.book]);
+  var button=document.querySelector('[data-action="toggle-read"]');
+  var status=document.querySelector('.reading-state-status');
+  var warning=document.querySelector('.reader-progress-warning');
+  var saved=Number.isFinite(state.updatedAt)||validFraction(state.position);
+  var label=failed?'儲存失敗':state.read?'已讀':state.manualUnread?'已標為未讀':saved?'已儲存':'尚未儲存';
+  if(button)button.textContent=state.read?'標為未讀':'標為已讀';
+  if(status && status.textContent!==label)status.textContent=label;
+  if(warning)warning.hidden=!failed;
+}
 library?.refreshReading?.();}
 function save(){
   clearTimeout(timer);
@@ -295,7 +303,7 @@ function save(){
   saveEntry(snapshot);
   active.pending=null;
   updateUI();
-  note('閱讀進度已儲存',ok);
+  noteStorage(ok);
 }
 function setRead(read,manual){
   if(!active)return;
@@ -308,7 +316,7 @@ function setRead(read,manual){
   });
   if(ok===undefined)return;
   updateUI();
-  note(read?'已標為已讀':'已標為未讀',ok);
+  noteStorage(ok);
 }
 function afterRender(options){
   options=options||{};active=null;armedUntil=0;
@@ -356,7 +364,7 @@ function afterRender(options){
     else requested={plain:true,y:0};
     if(requested)restore(requested,focusRestored&&!requested.plain);
     else live=capture();
-    note(saved.read?'已讀':saved.manualUnread?'已標為未讀':'',stored);
+    noteStorage(stored);
   }else{live={plain:true,y:scrollY};window.NightPagesFolio?.refresh();}
   updateUI();
   return focusRestored;
@@ -495,7 +503,7 @@ document.addEventListener('click',function(event){
   // A focus jump to the next link is a history position, not a reading bookmark.
   if(active&&!intent().section&&event.isTrusted&&!event.defaultPrevented&&!event.button&&
      !event.detail&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&
-     link===document.activeElement&&link.matches('.next-chapter-callout a[href], .chapter-nav__next[href]')){
+     link===document.activeElement&&link.matches('.next-chapter-callout a[href], .next-chapter-continuation[href], .chapter-nav__next[href]')){
     storeChapterExit({href:location.href,y:scrollY});
   }
 },true);
@@ -557,6 +565,7 @@ function clearBook(book){
     try{history.replaceState(next,'');}catch(_){ok=false;}
   }
   updateUI();
+  if(ok)noteStorage(true);
   return ok;
 }
 function bookmark(){
