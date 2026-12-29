@@ -289,6 +289,7 @@ button, input, select {
   padding: 1.25rem 0 4.5rem;
 }
 
+/* catalogue-only */
 /* 低調刊頭示範註記（無厚重外框） */
 .masthead-bar {
   display: flex;
@@ -388,6 +389,7 @@ button, input, select {
   color: var(--ink-muted);
 }
 
+/* end catalogue-only */
 /* 當代極簡封面縮圖（幾何書脊線 + 編輯字標） */
 .bookplate {
   flex-shrink: 0;
@@ -502,6 +504,7 @@ button, input, select {
   color: var(--ink-muted);
 }
 
+/* catalogue-only */
 /* 作品書目列表（無框雜誌條目，以細線分隔取代重複方塊卡片） */
 /* Homepage. Keep reader, contents and preference settings independent. */
 .site-main:has(.home-grid) { padding-top: 0; }
@@ -743,6 +746,8 @@ button, input, select {
 }
 
 /* 作品頁：桌面雙欄（左固定作品簡介與署名／右長篇目錄），手機單欄 */
+/* end catalogue-only */
+/* catalogue-only */
 .breadcrumb {
   display: flex;
   flex-wrap: wrap;
@@ -939,6 +944,7 @@ button, input, select {
   border-radius: var(--radius-sm);
 }
 
+/* end catalogue-only */
 /* 閱讀頁（極簡沉靜・專注閱讀） */
 .reader-header-meta {
   padding-bottom: 1.5rem;
@@ -1071,6 +1077,7 @@ button, input, select {
     padding: 2rem 0 5rem;
   }
 
+/* catalogue-only */
   .masthead-bar {
     flex-direction: row;
     align-items: baseline;
@@ -1154,6 +1161,7 @@ button, input, select {
   .book-sidebar .bookplate__emblem {
     font-size: 2rem;
   }
+/* end catalogue-only */
 
   .reader-chapter-title {
     font-size: 1.9rem;
@@ -1285,6 +1293,7 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 .restricted-book-teaser .action-row .btn { grid-column: 1 / -1; }
 
 
+/* catalogue-only */
 /* 作品頁讓閱讀入口和章節保持連續，附加功能置於章節之後。 */
 .book-story { margin: 1.15rem 0 1.4rem; }
 .book-story-text { margin: 0; line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; }
@@ -1312,6 +1321,7 @@ html[data-reader-face="sans"] .reader-body { font-family: var(--font-sans); }
 .home-age-controls .btn { min-height: 44px; white-space: normal; }
 .chapter-age-heading { padding: 1.5rem 0 .5rem; list-style: none; }
 .chapter-age-heading h3 { margin: 0; font: inherit; color: var(--ink-secondary); }
+/* end catalogue-only */
 
 /* Local speech controls occupy space only after a confirmed start. */
 body { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--speech-space, 0px)); }

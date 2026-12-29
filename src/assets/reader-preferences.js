@@ -2,18 +2,20 @@
 (function () {
   'use strict';
   if (window.NightPagesPrefs) return;
+  document.documentElement.setAttribute('data-folio-lazy-art', '');
   var KEY = 'night_pages_preferences_v1';
   var LEGACY_THEME = 'paper_shelf_theme_v1', LEGACY_FONT = 'paper_shelf_font_v1';
-  var DEFAULTS = {size:18, face:'serif', leading:1.98, theme:'system'};
+  var DEFAULTS = {size:18, face:'serif', leading:1.98, spacing:'standard', theme:'system'};
   var subscribers = [], persistent = true, media = null, appliedTheme = null;
   try { if (window.matchMedia) media = window.matchMedia('(prefers-color-scheme: dark)'); } catch (_) {}
-  function defaults() { return {size:DEFAULTS.size, face:DEFAULTS.face, leading:DEFAULTS.leading, theme:DEFAULTS.theme}; }
+  function defaults() { return Object.assign({},DEFAULTS); }
   function valid(input, base) {
     var result = base || defaults();
     if (!input || typeof input !== 'object' || Array.isArray(input)) return result;
     if ([18,21,24,28].indexOf(input.size) >= 0) result.size = input.size;
     if (['serif','sans'].indexOf(input.face) >= 0) result.face = input.face;
     if ([1.7,1.98,2.2].indexOf(input.leading) >= 0) result.leading = input.leading;
+    if (['compact','standard','wide'].indexOf(input.spacing) >= 0) result.spacing = input.spacing;
     if (['system','light','dark'].indexOf(input.theme) >= 0) result.theme = input.theme;
     return result;
   }
@@ -30,7 +32,7 @@
   var current = read();
   function snapshot(value) {
     value = value || current;
-    return {size:value.size, face:value.face, leading:value.leading, theme:value.theme,
+    return {size:value.size, face:value.face, leading:value.leading, spacing:value.spacing, theme:value.theme,
       effectiveTheme:value.theme === 'system' ? (media && media.matches ? 'dark' : 'light') : value.theme,
       persistent:persistent};
   }
@@ -44,12 +46,13 @@
     html.setAttribute('data-reader-size', String(state.size));
     html.setAttribute('data-reader-face', state.face);
     html.setAttribute('data-reader-leading', String(state.leading));
+    html.setAttribute('data-reader-spacing', state.spacing);
     html.setAttribute('data-font-size', {18:'normal',21:'large',24:'xlarge',28:'xxlarge'}[state.size]);
     html.style.setProperty('--reader-size', state.size + 'px');
     html.style.setProperty('--reader-leading', String(state.leading));
     appliedTheme = state.effectiveTheme;
   }
-  function changed(a,b) { return ['size','face','leading','theme','effectiveTheme','persistent'].some(function (key) { return a[key] !== b[key]; }); }
+  function changed(a,b) { return ['size','face','leading','spacing','theme','effectiveTheme','persistent'].some(function (key) { return a[key] !== b[key]; }); }
   function transition(next, source, previous) {
     previous = previous || snapshot();
     var nextState = snapshot(next);

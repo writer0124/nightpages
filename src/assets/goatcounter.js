@@ -1,33 +1,108 @@
 /* Release-only, private aggregate statistics. No reader state or URL parameters. */
-(function countPage(chapterTitle) {
+(function countPage(chapter) {
   'use strict';
   try {
-    if (window.__nightPagesCounted && !chapterTitle) return;
-    var endpoint = __GOATCOUNTER_ENDPOINT__;
-    var base = '/nightpages/';
-    if (!endpoint || location.origin !== 'https://writer0124.github.io' ||
-        location.pathname.indexOf(base) !== 0 || window.top !== window.self ||
-        document.prerendering || navigator.webdriver || !document.getElementById('paper-page') ||
+    if (window.__nightPagesCounted && !chapter) return;
+    var config = __GOATCOUNTER_CONFIG__;
+    var record = document.getElementById('paper-page');
+    if (!config.endpoint || location.origin !== config.origin ||
+        !location.pathname.startsWith(config.basePath) || window.top !== window.self ||
+        document.prerendering || navigator.webdriver || !record ||
         document.getElementById('preview-pages')) return;
+    var page = chapter || JSON.parse(record.textContent);
+    window.NightPagesCountChapter = countPage;
+    if (page.analyticsRestricted !== false) return;
+
+    var privacySignal = navigator.globalPrivacyControl === true;
+    var key = 'night_pages_statistics_enabled_v1';
+    var pendingKey = 'night_pages_statistics_withdrawal_pending_v1';
+    function saveWithdrawal() {
+      try {
+        window.localStorage.removeItem(key);
+        if (window.localStorage.getItem(key) !== '1') return true;
+      } catch (_) {}
+      try {
+        window.localStorage.setItem(key, '0');
+        return window.localStorage.getItem(key) === '0';
+      } catch (_) { return false; }
+    }
+    function tabWithdrawalPending() {
+      try { return window.sessionStorage.getItem(pendingKey) === '1'; }
+      catch (_) { return false; }
+    }
+    function clearTabWithdrawal() {
+      try { window.sessionStorage.removeItem(pendingKey); } catch (_) {}
+    }
+    var enabled = false;
+    var storageAvailable = true;
+    try { enabled = !privacySignal && window.localStorage.getItem(key) === '1'; }
+    catch (_) { storageAvailable = false; }
+    var tabProtected = !privacySignal && tabWithdrawalPending();
+    var withdrawalPending = tabProtected && (enabled || !storageAvailable);
+    if (tabProtected || window.NightPagesStatisticsDisabled) enabled = false;
 
     // This permanent footer survives age-gate and reading-setting re-renders.
     var footer = document.getElementById('footer-inner');
     if (footer && !document.getElementById('analytics-notice')) {
       var notice = document.createElement('div');
       notice.id = 'analytics-notice';
-      notice.appendChild(document.createTextNode('本站使用 GoatCounter 統計造訪；不傳送書籤、已讀標記或閱讀位置。'));
+      var detail = document.createElement('p');
+      detail.textContent = '造訪統計由讀者自願啟用。啟用後，公開頁會將本頁路徑、標題及來源網域傳送給 GoatCounter。可隨時在這裏撤回。';
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'text-action';
+      var state = document.createElement('span');
+      state.setAttribute('role', 'status');
+      function showPreference(justEnabled) {
+        toggle.textContent = withdrawalPending ? '重試撤回造訪統計' : enabled ? '停用造訪統計' : '啟用造訪統計';
+        toggle.hidden = privacySignal || (!storageAvailable && !withdrawalPending);
+        if (privacySignal) state.textContent = '已遵循瀏覽器的全球私隱控制。';
+        else if (withdrawalPending) {
+          state.textContent = '無法永久儲存撤回。已送出的統計請求無法收回。' + (tabProtected
+            ? '此分頁後續造訪暫停統計，其他分頁仍可能統計。'
+            : '本頁後續不統計，重新載入或開啟下一頁後可能恢復統計。');
+        } else {
+          state.textContent = !storageAvailable ? '此瀏覽器無法儲存選擇，本頁不統計。' : !enabled ? '目前不統計。'
+            : justEnabled ? '已啟用，從下次造訪開始統計。' : '已啟用造訪統計。';
+        }
+      }
+      toggle.addEventListener('click', function () {
+        if (enabled || withdrawalPending) {
+          enabled = false;
+          withdrawalPending = !saveWithdrawal();
+          if (withdrawalPending) {
+            try { window.sessionStorage.setItem(pendingKey, '1'); } catch (_) {}
+            tabProtected = tabWithdrawalPending();
+          } else {
+            storageAvailable = true;
+            if (tabProtected) clearTabWithdrawal();
+          }
+        } else {
+          if (tabWithdrawalPending()) clearTabWithdrawal();
+          if (tabWithdrawalPending()) storageAvailable = false;
+          else {
+            try {
+              window.localStorage.setItem(key, '1');
+              enabled = true;
+            } catch (_) { storageAvailable = false; }
+          }
+        }
+        window.NightPagesStatisticsDisabled = !enabled;
+        showPreference(enabled);
+      });
+      showPreference();
+      notice.appendChild(detail);
+      notice.appendChild(toggle);
+      notice.appendChild(state);
       footer.appendChild(notice);
     }
-    // Chapters opened within this document use the same public page labels.
-    window.NightPagesCountChapter = countPage;
     // Offline visits are never queued for later transmission.
-    if (navigator.onLine === false || typeof window.fetch !== 'function') return;
+    if (!enabled || navigator.onLine === false || typeof window.fetch !== 'function') return;
     var path = location.pathname.replace(/\/index\.html$/, '/');
-    var request = new URL(endpoint);
+    var request = new URL(config.endpoint);
     request.searchParams.set('p', path);
-    // Capture the server-rendered label before app.js unlocks a restricted page.
-    request.searchParams.set('t', chapterTitle || document.title);
-    if (!chapterTitle && document.referrer) {
+    request.searchParams.set('t', chapter ? page.default.title : document.title);
+    if (!chapter && document.referrer) {
       try {
         var source = new URL(document.referrer);
         if (/^https?:$/.test(source.protocol) && source.origin !== location.origin)
