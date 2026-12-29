@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {createHash, webcrypto} = require('node:crypto');
+const {gzipSync} = require('node:zlib');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -17,6 +18,8 @@ const core = ['index.html', 'offline.html', 'assets/style.css'];
 const toc = 'books/story/index.html';
 const chapter = 'books/story/one/index.html';
 const cover = 'assets/covers/story.webp';
+const shelfCover = 'assets/covers/story-small.webp';
+const vignette = 'assets/vignettes/story.webp';
 const late = 'books/other/one/index.html';
 const lateDuringActivation = 'books/other/two/index.html';
 const uncached = 'books/other/three/index.html';
@@ -29,6 +32,7 @@ const oldFiles = {
   [toc]: 'TOC',
   [chapter]: 'expanded summary',
   [cover]: 'cover',
+  [shelfCover]: 'shelf cover',
   [late]: 'old late chapter',
   [lateDuringActivation]: 'unchanged late chapter',
   [removed]: 'removed chapter'
@@ -40,6 +44,7 @@ const files = {
   [chapter]: 'closed summary',
   [late]: 'new late chapter',
   [uncached]: 'not yet cached',
+  [vignette]: 'book-only artwork',
   [gated]: 'gated chapter'
 };
 delete files[removed];
@@ -48,14 +53,17 @@ function digests(values) {
     [key, createHash('sha256').update(content).digest('hex')]));
 }
 const config = {
-  mode: 'release', revision: 'new', core,
-  books: {story: [toc, chapter, cover], other: [late, lateDuringActivation, uncached]},
+  mode: 'release', revision: 'new', core, shelf: [shelfCover],
+  books: {story: [toc, chapter, cover, shelfCover, vignette], other: [late, lateDuringActivation, uncached, cover]},
+  autoPages: [toc, chapter, late, lateDuringActivation, uncached],
   digests: digests(files)
 };
 
-async function fixture() {
+async function fixture(withPrevious = true, extraConfig = {}) {
   const state = {
-    fetches: [], skipped: 0, claimed: 0, now: 1000, offline: false,
+    fetches: [], notices: [], skipped: 0, claimed: 0, now: 1000, offline: false,
+    openUrls: [],
+    beforePut: async () => {},
     failPut: () => false, network: key => new Response(files[key], {
       status: key in files ? 200 : 404
     })
@@ -63,6 +71,7 @@ async function fixture() {
   const stores = new Map();
   const caches = {
     async keys() { return [...stores.keys()]; },
+    async match(request, {cacheName} = {}) { return stores.get(cacheName)?.match(request); },
     async delete(name) { return stores.delete(name); },
     async open(name) {
       if (stores.has(name)) return stores.get(name);
@@ -74,6 +83,7 @@ async function fixture() {
         async delete(request) { return contents.delete(key(request)); },
         async put(request, response) {
           if (state.failPut(name, key(request))) throw Error('Quota exceeded');
+          await state.beforePut(name, key(request));
           contents.set(key(request), response.clone());
         }
       };
@@ -86,19 +96,25 @@ async function fixture() {
     registration: {scope},
     addEventListener(name, handler) { events[name] = handler; },
     async skipWaiting() { state.skipped++; },
-    clients: {async claim() { state.claimed++; }}
+    clients: {
+      async claim() { state.claimed++; },
+      async matchAll() {
+        return [{postMessage: data => state.notices.push(structuredClone(data))}, ...state.openUrls.map(url => ({url, postMessage() {}}))];
+      }
+    }
   };
   const fetch = async (request, options) => {
+    if (options.signal?.aborted) throw options.signal.reason;
     const url = new URL(typeof request === 'string' ? request : request.url);
     const key = url.pathname.slice(new URL(scope).pathname.length);
     const revision = url.searchParams.get('__night_pages_revision__');
-    state.fetches.push({key, revision, cache: options.cache});
+    state.fetches.push({key, revision, cache: options.cache, method: options.method || 'GET'});
     if (state.offline) throw Error('Offline');
-    return state.network(key, revision);
+    return state.network(key, revision, options.method || 'GET', options.signal);
   };
-  vm.runInNewContext(source.replace('__NIGHT_PAGES_CONFIG__', JSON.stringify(config)), {
+  vm.runInNewContext(source.replace('__NIGHT_PAGES_CONFIG__', JSON.stringify({...config, ...extraConfig})), {
     self, caches, fetch, crypto: webcrypto, URL, Request, Response,
-    Date: {now: () => state.now}
+    Date: {now: () => state.now}, AbortSignal, AbortController, DecompressionStream, setTimeout, clearTimeout
   });
   async function run(name, fields = {}) {
     const pending = [];
@@ -113,20 +129,22 @@ async function fixture() {
     });
     return {response, done};
   }
-  async function message(type, book) {
+  async function message(type, book, source) {
     const replies = [];
     await run('message', {
-      data: {type, book}, ports: [{postMessage: data => replies.push(structuredClone(data))}]
+      data: {type, book}, source, ports: [{postMessage: data => replies.push(structuredClone(data))}]
     });
     return replies;
   }
-  const old = await caches.open(oldName);
-  for (const key of [...core, toc, chapter, cover, removed]) {
-    await old.put(scope + key, new Response(oldFiles[key]));
+  let old;
+  if (withPrevious) {
+    old = await caches.open(oldName);
+    for (const key of [...core, toc, chapter, cover, shelfCover, removed]) {
+      await old.put(scope + key, new Response(oldFiles[key]));
+    }
+    // A legacy index lists release digests, even when stored bytes are stale.
+    await old.put(metadata, new Response(JSON.stringify(config.digests)));
   }
-  // Legacy META knows the expected build digest, even when runtime fetches
-  // have overwritten cached bytes with a different published version.
-  await old.put(metadata, new Response(JSON.stringify(config.digests)));
   return {state, caches, old, run, navigate, message};
 }
 
@@ -142,7 +160,7 @@ async function migrationAndRuntime() {
   await run('install');
   assert.equal(state.skipped, 1);
   assert.deepEqual(state.fetches.map(call => call.key).sort(),
-    ['index.html', 'assets/style.css', chapter, late].sort());
+    ['index.html', 'assets/style.css', chapter, vignette, late].sort());
   assert(state.fetches.every(call => call.cache === 'no-store' && call.revision === 'new'));
   assert((await caches.keys()).includes(oldName));
   assert.equal(await (await old.match(scope + chapter)).text(), oldFiles[chapter]);
@@ -160,10 +178,10 @@ async function migrationAndRuntime() {
   assert.equal(await current.match(scope + gated), undefined);
   assert.equal(await navigate(removed).response, undefined);
   assert.deepEqual(await message('STATUS', 'story'), [
-    {complete: true, count: 6, total: 6, revision: 'new'}
+    {complete: true, count: 2, total: 2, revision: 'new'}
   ]);
   assert.deepEqual(await message('STATUS', 'other'), [
-    {complete: false, count: 5, total: 6, revision: 'new'}
+    {complete: false, count: 2, total: 3, revision: 'new'}
   ]);
   assert.equal(await (await navigate(chapter).response).text(), files[chapter]);
   assert.equal(await (await navigate(lateDuringActivation).response).text(), files[lateDuringActivation]);
@@ -185,13 +203,13 @@ async function migrationAndRuntime() {
   state.network = (key, revision) => revision ? currentNetwork(key) : new Response('old CDN response');
   assert.equal(await (await navigate(uncached).response).text(), files[uncached]);
   assert.deepEqual(await message('STATUS', 'other'), [
-    {complete: true, count: 6, total: 6, revision: 'new'}
+    {complete: true, count: 3, total: 3, revision: 'new'}
   ]);
   await current.delete(scope + uncached);
   state.network = currentNetwork;
   const replies = await message('DOWNLOAD_BOOK', 'other');
-  assert.deepEqual(replies.slice(0, -1).map(reply => reply.count), [1, 2, 3, 4, 5, 6]);
-  assert.deepEqual(replies.at(-1), {complete: true, count: 6, total: 6, revision: 'new'});
+  assert.deepEqual(replies.slice(0, -1).map(reply => reply.count), [1, 2, 3]);
+  assert.deepEqual(replies.at(-1), {complete: true, count: 3, total: 3, revision: 'new'});
   state.offline = true;
   assert.equal(await (await navigate(uncached).response).text(), files[uncached]);
   assert((await message('DOWNLOAD_BOOK', 'unknown'))[0].error);
@@ -280,12 +298,242 @@ async function writesDuringActivation() {
   assert.equal(await (await navigate(lateDuringActivation).response).text(), files[lateDuringActivation]);
 }
 
+async function freshShelfAndResumableBook() {
+  const {state, caches, run, navigate, message} = await fixture(false);
+  const network = state.network;
+  state.network = (key, revision) => key === shelfCover && !revision ? new Response('stale cover') : network(key);
+  await run('install');
+  await run('activate');
+  assert.deepEqual(state.fetches.filter(call => call.key === shelfCover).map(call => [call.revision, call.cache]),
+    [[null, 'force-cache'], ['new', 'no-store']]);
+  assert.deepEqual(new Set(state.fetches.map(call => call.key)), new Set([...core, shelfCover]));
+  assert.deepEqual(await message('STATUS', 'story'), [{complete: false, count: 0, total: 2, revision: 'new'}]);
+  const warmRequests = state.fetches.length;
+  state.offline = true;
+  assert.equal(await (await navigate(shelfCover).response).text(), files[shelfCover]);
+  assert.equal(state.fetches.length, warmRequests);
+  assert.equal((await navigate(toc).response).status, 503);
+
+  state.offline = false;
+  state.network = key => key === chapter ? new Response('network failure', {status: 503}) : network(key);
+  assert((await message('DOWNLOAD_BOOK', 'story')).at(-1).error);
+  assert.deepEqual(await message('STATUS', 'story'), [{complete: false, count: 1, total: 2, revision: 'new'}]);
+  const current = await caches.open(newName);
+  assert.equal(await (await current.match(scope + vignette)).text(), files[vignette]);
+  state.network = network;
+  const before = state.fetches.length;
+  assert.deepEqual((await message('DOWNLOAD_BOOK', 'story')).at(-1), {complete: true, count: 2, total: 2, revision: 'new'});
+  assert.deepEqual(state.fetches.slice(before).map(call => call.key), [chapter]);
+  state.offline = true;
+  for (const key of [toc, chapter, cover, vignette]) assert.equal(await (await navigate(key).response).text(), files[key]);
+  await current.delete(scope + vignette);
+  assert.deepEqual(await message('STATUS', 'story'), [{complete: false, count: 2, total: 2, revision: 'new'}]);
+}
+
+async function optionalFailureAndSelectiveRemoval() {
+  const {state, caches, run, navigate, message} = await fixture(false);
+  const network = state.network;
+  state.network = key => key === shelfCover ? new Response('temporarily missing', {status: 503}) : network(key);
+  await run('install');
+  await run('activate');
+  assert.equal(state.claimed,1);
+  assert.equal(await (await caches.open(newName)).match(scope + shelfCover),undefined);
+  state.network=network;
+  assert.equal(await (await navigate(shelfCover).response).text(),files[shelfCover]);
+  assert((await message('DOWNLOAD_BOOK','story')).at(-1).complete);
+  assert((await message('DOWNLOAD_BOOK','other')).at(-1).complete);
+  assert.deepEqual(await message('DELETE_BOOK','story'),[{removed:true}]);
+  assert.deepEqual(await message('DELETE_BOOK','story'),[{removed:false}]);
+  state.offline=true;
+  assert.equal((await navigate(toc).response).status,503);
+  assert.equal((await navigate(chapter).response).status,503);
+  assert.equal((await navigate(vignette).response).status,503);
+  assert.equal(await (await navigate(shelfCover).response).text(),files[shelfCover]);
+  assert.equal(await (await navigate(cover).response).text(),files[cover]);
+  assert.equal(await (await navigate(uncached).response).text(),files[uncached]);
+  assert.deepEqual(await message('STATUS','other'),[{complete:true,count:3,total:3,revision:'new'}]);
+}
+
+async function slowNavigationStillChecksWithdrawnPage() {
+  const {state, caches, run, navigate, message} = await fixture(false);
+  await run('install');
+  await run('activate');
+  assert((await message('DOWNLOAD_BOOK','story')).at(-1).complete);
+  const network=state.network;
+  let answer;
+  state.network=(key)=>key===chapter ? new Promise(resolve=>{answer=resolve;}) : network(key);
+  const navigation=navigate(chapter);
+  const readable=await Promise.race([navigation.response,new Promise((_,reject)=>setTimeout(()=>reject(Error('Cached response took too long')),1200))]);
+  assert.equal(await readable.text(),files[chapter]);
+  answer(new Response('withdrawn',{status:410}));
+  await navigation.done;
+  assert(state.notices.some(notice => notice.type === 'OFFLINE_STATUS_CHANGED' && notice.book === 'story'));
+  assert.equal(await (await caches.open(newName)).match(scope+chapter),undefined);
+  state.offline=true;
+  assert.equal((await navigate(chapter).response).status,503);
+}
+
+async function clearingWaitsForAnInFlightCacheWrite() {
+  const {state, run, navigate, message} = await fixture(false);
+  await run('install');
+  await run('activate');
+  let release;
+  const writing = new Promise(resolve => {
+    state.beforePut = (name, url) => {
+      if (url === scope + chapter) return new Promise(finish => { release = finish; resolve(); });
+    };
+  });
+  const online = navigate(chapter);
+  await writing;
+  const removal = message('DELETE_BOOK', 'story');
+  const nextStatus = message('STATUS', 'story');
+  release();
+  assert.equal((await online.response).status, 200);
+  await online.done;
+  assert.deepEqual(await removal, [{removed: true}]);
+  assert.deepEqual(await nextStatus, [{complete: false, count: 0, total: 2, revision: 'new'}]);
+  state.offline = true;
+  assert.equal((await navigate(chapter).response).status, 503);
+}
+
+async function oldWorkerClearSurvivesActivation() {
+  const {state, old, caches, run, navigate, message} = await fixture();
+  await run('install');
+  const staged = await caches.open(newName);
+  assert(await staged.match(scope + chapter));
+  for (const file of [toc, chapter, cover]) await old.delete(scope + file);
+  await run('activate');
+  assert.deepEqual(await message('STATUS', 'story'), [{complete: false, count: 0, total: 2, revision: 'new'}]);
+  assert.equal(await staged.match(scope + vignette), undefined);
+  assert(await staged.match(scope + shelfCover));
+  state.offline = true;
+  assert.equal((await navigate(chapter).response).status, 503);
+}
+
+async function initialDirectChapterCachesItsPublicContents() {
+  const {state, run, navigate, message} = await fixture(false);
+  await run('install');
+  await run('activate');
+  const before = state.fetches.length;
+  await message('CACHE_OPEN_BOOK_PAGE', 'other', {url: 'https://other.test/nightpages/' + chapter});
+  await message('CACHE_OPEN_BOOK_PAGE', 'other', {url: scope + gated});
+  await message('CACHE_OPEN_BOOK_PAGE', 'other', {url: scope + 'books/story/one/?start=1'});
+  assert.deepEqual(state.fetches.slice(before).map(call => call.key), [toc, chapter]);
+  state.offline = true;
+  assert.equal((await navigate(chapter).response).status, 200);
+  assert.equal((await navigate(toc).response).status, 200);
+  state.offline = false;
+  assert((await message('DELETE_BOOK', 'story')).at(-1).removed);
+  await message('CACHE_OPEN_BOOK_PAGE', 'story', {url: scope + chapter});
+  const online = navigate(chapter);
+  assert.equal((await online.response).status, 200);
+  await online.done;
+  state.offline = true;
+  assert.equal((await navigate(chapter).response).status, 503);
+  assert.equal((await navigate(toc).response).status, 503);
+}
+
+async function directChapterWarmsBeforeTheWorkerClaimsClients() {
+  const {state, caches, run} = await fixture(false);
+  state.openUrls = [scope + chapter, scope + gated];
+  await run('install');
+  await run('activate');
+  const cache = await caches.open(newName);
+  assert.equal(state.claimed, 1);
+  assert(await cache.match(scope + chapter));
+  assert(await cache.match(scope + toc));
+  assert.equal(await cache.match(scope + gated), undefined);
+}
+
+async function runtimePackIsVerifiedWithARegularFileFallback() {
+  const pack = 'assets/runtime-pack.bin';
+  const css = 'assets/style.css';
+  for (const [backup, standalone, succeeds] of [
+    [files[css], null, true], ['outdated packed CSS', files[css], true], ['outdated packed CSS', null, false]
+  ]) {
+    const {state, caches, run} = await fixture(false, {packedRuntime: pack});
+    const normal = state.network;
+    state.network = key => key === pack ? new Response(gzipSync(JSON.stringify({[css]: backup})))
+      : key === css ? new Response(standalone || 'unavailable', {status: standalone ? 200 : 503}) : normal(key);
+    if (succeeds) {
+      await run('install');
+      assert.equal(await (await (await caches.open(newName)).match(scope + css)).text(), files[css]);
+      if (backup === files[css]) assert(!state.fetches.some(call => call.key === css));
+    } else {
+      await assert.rejects(run('install'));
+      assert.deepEqual(await caches.keys(), []);
+      assert.equal(state.skipped, 0);
+    }
+  }
+}
+
+async function mandatoryFailureCancelsParallelInstallRequests() {
+  const {state, caches, run} = await fixture(false);
+  const normal = state.network;
+  let startOptional;
+  let cancelled = false;
+  const optionalStarted = new Promise(resolve => { startOptional = resolve; });
+  state.network = async (key, revision, method, signal) => {
+    if (key === shelfCover) {
+      startOptional();
+      return new Promise((resolve, reject) => signal.addEventListener('abort', () => {
+        cancelled = true;
+        reject(signal.reason);
+      }, {once: true}));
+    }
+    if (key === 'assets/style.css') {
+      await optionalStarted;
+      return new Response('missing required file', {status:503});
+    }
+    return normal(key);
+  };
+  let timer;
+  try {
+    await assert.rejects(Promise.race([run('install'), new Promise((_, reject) => {
+      timer=setTimeout(()=>reject(Error('Install did not settle after cancellation')),1000);
+    })]), /連線未完成/);
+  } finally { clearTimeout(timer); }
+  assert(cancelled);
+  assert.deepEqual(await caches.keys(), []);
+  assert.equal(state.skipped, 0);
+}
+
+async function packedTocIsDeduplicatedAndWithdrawalWins() {
+  const pack = 'assets/offline-toc/story.bin';
+  for (const withdrawn of [false, true]) {
+    const {state, run, message, navigate} = await fixture(false, {packedTocs:{[toc]:pack}});
+    const normal = state.network;
+    state.network = (key, revision, method) => key === pack ? new Response(gzipSync(files[toc]))
+      : key === toc && method === 'HEAD' ? new Response(null, {status: withdrawn ? 410 : 200}) : normal(key);
+    await run('install');
+    await run('activate');
+    const source = {url:scope + 'books/story/one/?start=1'};
+    await Promise.all([message('CACHE_OPEN_BOOK_PAGE', undefined, source), message('CACHE_OPEN_BOOK_PAGE', undefined, source)]);
+    assert.equal(state.fetches.filter(call => call.key === toc && call.method === 'HEAD').length, 1);
+    assert.equal(state.fetches.filter(call => call.key === pack).length, withdrawn ? 0 : 1);
+    assert.equal(state.fetches.filter(call => call.key === chapter && call.method === 'GET').length, 1);
+    state.offline = true;
+    assert.equal((await navigate(chapter).response).status, 200);
+    assert.equal((await navigate(toc).response).status, withdrawn ? 503 : 200);
+  }
+}
+
 (async () => {
   await migrationAndRuntime();
   await failedInstallKeepsPrevious();
   await retriesAnIncompleteSameRevision();
   await lateFailureAndRetry();
   await writesDuringActivation();
+  await freshShelfAndResumableBook();
+  await optionalFailureAndSelectiveRemoval();
+  await slowNavigationStillChecksWithdrawnPage();
+  await clearingWaitsForAnInFlightCacheWrite();
+  await oldWorkerClearSurvivesActivation();
+  await initialDirectChapterCachesItsPublicContents();
+  await directChapterWarmsBeforeTheWorkerClaimsClients();
+  await runtimePackIsVerifiedWithARegularFileFallback();
+  await mandatoryFailureCancelsParallelInstallRequests();
+  await packedTocIsDeduplicatedAndWithdrawalWins();
   console.log('Service worker migration, offline storage, stale responses and recovery passed');
 })().catch(error => {
   console.error(error);

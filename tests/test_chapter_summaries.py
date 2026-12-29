@@ -71,7 +71,7 @@ class SummaryOutputTests(unittest.TestCase):
         if not gated:
             self.assertIn(body_start + chapter['bodyHtml'] + '</div>', body)
 
-    def assert_toc(self, body, book, chapters, gated=False):
+    def assert_toc(self, body, book, chapters, gated=False, *, short_edition=False):
         for summary_markup in ('id="toc-summaries"', 'class="toc-summary', '顯示章節摘要（含劇透）'):
             self.assertNotIn(summary_markup, body)
         details = '<div class="book-sidebar__top">'
@@ -85,8 +85,24 @@ class SummaryOutputTests(unittest.TestCase):
         if not gated:
             synopsis = build.esc(book.get('storyBlurb') or book['synopsis'])
             introduction = story + story_text + synopsis + '</p>' + story_button + '</div>'
-            self.assertRegex(body, r'<div class="book-latest-note">[^<]*</div></div></div>'
-                             + re.escape(introduction + action))
+            if short_edition:
+                self.assertEqual(body.count('class="book-layout book-layout--short-edition"'), 1)
+                self.assertEqual(body.count('id="toc-heading"'), 1)
+                metadata = (f'<div class="book-latest-note"><span>短篇 ・ {build.opening_reading_time(book)}</span>'
+                            f'<span>{book["updatedAt"]} 更新</span></div>')
+                toc = '<div class="book-toc" id="toc-heading">'
+                navigation = ('<nav class="book-sections" aria-labelledby="book-sections-heading">'
+                              '<h2 id="book-sections-heading">六節導覽</h2><ol>')
+                layout = re.search(re.escape(metadata) + r'\s*</div></div>'
+                                   + re.escape(introduction + '</header>') + r'\s*' + re.escape(toc)
+                                   + r'\s*' + re.escape(navigation) + r'(.*?)</ol></nav>' + re.escape(action),
+                                   body, re.S)
+                self.assertIsNotNone(layout, 'The short edition synopsis must precede all six sections and the reading action.')
+                links = re.findall(r'<a class="book-section-link" href="([^"]+)" data-section-jump>', layout[1])
+                self.assertEqual(links, [build.url(book, chapters[0]) + f'#section-{index}' for index in range(1, 7)])
+            else:
+                self.assertRegex(body, r'<div class="book-latest-note">[^<]*</div></div></div>'
+                                 + re.escape(introduction + action))
         rows = re.findall(r'<li class="chapter-item"[^>]*data-chapter="([^"]+)"[^>]*>(.*?)</li>', body, re.S)
         self.assertEqual([slug for slug, _ in rows], [ch['slug'] for ch in chapters])
         for _, row in rows:
@@ -99,8 +115,9 @@ class SummaryOutputTests(unittest.TestCase):
             ordered = sorted(book['chapters'], key=lambda ch: ch['ageRestricted'])
             public = [ch for ch in ordered if not ch['ageRestricted']]
             gated = book['ageRestricted'] or not public
-            self.assert_toc(page['unlocked']['body'], book, ordered)
-            self.assert_toc(page['default']['body'], book, [] if gated else public, gated=gated)
+            short_edition = book['slug'] == 'going-home'
+            self.assert_toc(page['unlocked']['body'], book, ordered, short_edition=short_edition)
+            self.assert_toc(page['default']['body'], book, [] if gated else public, gated=gated, short_edition=short_edition)
             if 'prompt' in page:
                 self.assert_toc(page['prompt']['body'], book, [], gated=True)
             for chapter in ordered:
