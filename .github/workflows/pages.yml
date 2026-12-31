@@ -20,13 +20,14 @@ jobs:
           python-version: '3.12'
       - uses: actions/configure-pages@v5
       - name: Build published site
-        run: python build.py --release
+        run: python build.py --release --public-base https://nightpages.hk/
       - name: Verify release and project paths
-        run: python tools/verify_release.py
+        run: python tools/verify_release.py --base-path / --public-base https://nightpages.hk/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: ./dist-release
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
