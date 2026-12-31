@@ -135,11 +135,16 @@ class SummaryOutputTests(unittest.TestCase):
                  ('a-lifetime-away', 'chapter-018', None),
                  ('hou-lai-hai-you-ni', 'chapter-001', None),
                  ('hou-lai-hai-you-ni', 'chapter-040', None),
-                 ('going-home', 'yqk0mcfb40c1', 'standalone-short'),
-                 ('who-resonates-continuation', 'chapter-010', 'title-only')]
+                 ('going-home', 'yqk0mcfb40c1', 'standalone-short')]
         for book, slug, reason in cases:
             chapter = next(ch for ch in by_book[book]['chapters'] if ch['slug'] == slug)
             self.assertEqual(chapter['summaryExclusion'], reason)
+
+    def test_continuation_has_summaries_for_all_published_chapters(self):
+        book = next(b for b in self.data['books'] if b['slug'] == 'who-resonates-continuation')
+        for chapter in book['chapters']:
+            with self.subTest(slug=chapter['slug']):
+                self.assertIsNone(chapter['summaryExclusion'])
 
     def test_book_story_blurb_and_synopsis_fallback(self):
         template = self.data['books'][0]
