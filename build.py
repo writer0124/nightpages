@@ -27,6 +27,10 @@ ROOT = Path(__file__).resolve().parent
 # Public collection endpoint only; set to '' to disable analytics in release builds.
 GOATCOUNTER_ENDPOINT = 'https://nightpages.goatcounter.com/count'
 PUBLIC_BASE = 'https://writer0124.github.io/nightpages/'
+HK_BASE = 'https://nightpages.hk/'
+# Published ownership proofs served only on the corresponding host.
+HK_GOOGLE_VERIFICATION = 'hyN5sRlDfkOZzqHQOrDLU9xPvGrtV8mr5ymEyPQIPdI'
+HK_INDEXNOW_KEY = '2cd4c3ab778f7be6f7cea75d72e2c538'
 GOOGLE_SITE_VERIFICATION = 'PupxfJ6mz4_U9iswxZ7aCRflDXUJoY14dTs2KU96EEQ'
 RESERVED = {'con', 'prn', 'aux', 'nul'} | {f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10)}
 
@@ -1563,6 +1567,7 @@ def add_search_metadata(outputs, data, public_base):
     books = projection(data, ordinary=True)['books']
     shareable = {book['slug'] for book in data['books'] if library_eligible(book)}
     locations = [public_base]
+    cover_images = {}
     for book in books:
         add_book_metadata(outputs, book, public_base)
         for chapter in [None, *book['chapters']]:
@@ -1571,6 +1576,8 @@ def add_search_metadata(outputs, data, public_base):
                 raise ValueError(f'Missing sitemap target: {path}')
             canonical = public_base + path
             locations.append(canonical)
+            if chapter is None and book.get('coverImage'):
+                cover_images[canonical] = public_base + 'assets/covers/' + book['coverImage']
             head = f'<link rel="canonical" href="{esc(canonical)}">' if chapter else ''
             if book['slug'] not in shareable:
                 if head:
@@ -1588,7 +1595,6 @@ def add_search_metadata(outputs, data, public_base):
                 title += f'・第 {number} {book["chapterUnit"]}' if number is not None else '・篇章'
             head += open_graph(title + '｜夜行紙頁', description, canonical, image, alt, public_base)
             outputs[path] = outputs[path].replace('</head>', head + '</head>', 1)
-    cover_entries = []
     readable = set(locations)
     for book in data['books']:
         for chapter in [None, *book['chapters']]:
@@ -1602,22 +1608,32 @@ def add_search_metadata(outputs, data, public_base):
             image = 'assets/covers/' + name
             canonical = public_base + path
             outputs[path] = cover_page(book['title'], data['site']['title'], canonical, image, public_base)
-            cover_entries.append(f'  <url><loc>{esc(canonical)}</loc><image:image>'
-                                 f'<image:loc>{esc(public_base + image)}</image:loc></image:image></url>')
+            locations.append(canonical)
+            cover_images[canonical] = public_base + image
+
+    def sitemap_entry(loc):
+        image = cover_images.get(loc)
+        tag = f'<image:image><image:loc>{esc(image)}</image:loc></image:image>' if image else ''
+        return f'  <url><loc>{esc(loc)}</loc>{tag}</url>'
+
     outputs['sitemap.xml'] = '\n'.join([
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
-        *(f'  <url><loc>{esc(loc)}</loc></url>' for loc in locations),
-        *cover_entries,
+        *(sitemap_entry(loc) for loc in locations),
         '</urlset>', ''
     ])
     site = data['site']
     titles = '、'.join('《' + book['title'] + '》' for book in books[:6])
     description = f"{site['title']}收錄{site['subtitle']}。線上閱讀{titles}，查看各部作品的目錄與最新章節。"
+    verification = GOOGLE_SITE_VERIFICATION
+    if public_base == HK_BASE:
+        verification = HK_GOOGLE_VERIFICATION
+        outputs['robots.txt'] = f'User-agent: *\nAllow: /\n\nSitemap: {public_base}sitemap.xml\n'
+        outputs[HK_INDEXNOW_KEY + '.txt'] = HK_INDEXNOW_KEY
     head = ('<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">'
             f'<link rel="canonical" href="{esc(public_base)}">'
             f'<meta name="description" content="{esc(description)}">'
-            f'<meta name="google-site-verification" content="{esc(GOOGLE_SITE_VERIFICATION)}">')
+            f'<meta name="google-site-verification" content="{esc(verification)}">')
     head += open_graph(site['title'] + '｜窗裏還有燈', description, public_base,
                        'assets/window.webp', '窗裏還有燈：香港的夜景', public_base)
     outputs['index.html'] = outputs['index.html'].replace('</head>', head + '</head>', 1)
