@@ -131,12 +131,20 @@ def verify_public_metadata(output, data, public_base, source_records, preview_te
         for chapter in [None, *book['chapters']]:
             path = build.url(book, chapter).lstrip('/') + 'index.html'
             canonical[path] = public_base + path
-            sitemap[canonical[path]] = None
+            sitemap[canonical[path]] = public_base + cover_path if chapter is None and cover_path else None
             if book['slug'] in shareable:
                 social[path] = [('og:url', canonical[path]), ('og:image', public_base + image)]
 
     namespace = {'site':'http://www.sitemaps.org/schemas/sitemap/0.9',
                  'image':'http://www.google.com/schemas/sitemap-image/1.1'}
+    if public_base == build.HK_BASE:
+        robots = (output / 'robots.txt').read_text(encoding='utf-8')
+        require(f'Sitemap: {public_base}sitemap.xml' in robots.splitlines(), 'Missing sitemap in robots.txt')
+        key = build.HK_INDEXNOW_KEY
+        require((output / (key + '.txt')).read_text(encoding='utf-8') == key, 'IndexNow verification failed')
+        head = (output / 'index.html').read_text(encoding='utf-8').split('</head>', 1)[0]
+        require(f'name="google-site-verification" content="{build.HK_GOOGLE_VERIFICATION}"' in head,
+                'Google verification missing on homepage')
     entries = ET.parse(output / 'sitemap.xml').findall('site:url', namespace)
     actual_sitemap = {entry.findtext('site:loc', namespaces=namespace):
                       entry.findtext('image:image/image:loc', namespaces=namespace) for entry in entries}
