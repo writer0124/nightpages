@@ -9,7 +9,7 @@ updatedAt: "2026-12-30"
 published: true
 isDemo: false
 ageRestricted: false
-summary: "第十二章〈店門口的人〉"
+summary: "前妻到店開口借錢，王聽完由自己作主拒絕，回家才把來訪告訴劉。劉心裡有些不自在，讀書也讀不進去，兩人得慢慢把舊事和眼前的相處分開。"
 ---
 
 過了幾天，王建川在店門口看見她時，手裡還拿著阿東遞來的一張單。

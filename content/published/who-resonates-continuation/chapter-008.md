@@ -9,7 +9,7 @@ updatedAt: "2026-12-21"
 published: true
 isDemo: false
 ageRestricted: false
-summary: "第八章〈改到幾點〉"
+summary: "店裡忽有工作要處理，王通知劉取消週三的約會及接送。劉獨自逛了另一家書店，回家也知道王累，仍說那個下午欠著。兩人另約週六同行。"
 ---
 
 星期三早上，王建川站在門邊找鑰匙，找了一陣，劉毅便把手伸到他面前，攤開來給他看。

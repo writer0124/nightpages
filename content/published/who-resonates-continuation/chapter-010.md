@@ -9,7 +9,7 @@ updatedAt: "2026-12-25"
 published: true
 isDemo: false
 ageRestricted: false
-summary: "第十章〈誰答應的〉"
+summary: "阿東當面問王，到底哪一句答覆自己有權向客人說。王回家想把這件難堪說完，劉起初還拿他開玩笑，直到王真的不快才停下來聽。"
 ---
 
 星期五上午，王建川在後面找一張舊單子，聽見阿東在外頭跟客戶說話。

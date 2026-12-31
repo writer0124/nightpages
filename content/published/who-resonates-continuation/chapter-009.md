@@ -9,7 +9,7 @@ updatedAt: "2026-12-23"
 published: true
 isDemo: false
 ageRestricted: false
-summary: "第九章〈她記得的口味〉"
+summary: "前妻和兒子在飯桌上談起錢。兒子早年送她鞋的善意仍留在她心裡，眼前所謂投資卻由小額回款走到耗盡積蓄。她問不出可靠的還款交代，仍把向王求助當成一條路。"
 ---
 
 她在賣魚的攤前站了一會兒，問過價錢，又往旁邊走了兩步。
