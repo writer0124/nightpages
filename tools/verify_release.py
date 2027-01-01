@@ -35,15 +35,23 @@ class Links(HTMLParser):
         self.copy_controls = []
         self.shelf_images = set()
         self.canonicals = []
+        self.google_verifications = []
         self.rss = []
         self.social_urls = []
+        self.descriptions = []
+        self.social_descriptions = []
+        self.cover_links = []
         self.robots = []
     def handle_starttag(self,tag,attrs):
         attrs=dict(attrs)
         if tag=='base':return
         if tag=='link' and attrs.get('rel')=='canonical':self.canonicals.append(attrs.get('href'))
+        if tag=='meta' and attrs.get('name')=='google-site-verification':self.google_verifications.append(attrs.get('content'))
         if tag=='link' and attrs.get('type')=='application/rss+xml':self.rss.append(attrs.get('href'))
         if tag=='meta' and attrs.get('property') in ('og:url','og:image'):self.social_urls.append((attrs['property'],attrs.get('content')))
+        if tag=='meta' and attrs.get('name')=='description':self.descriptions.append(attrs.get('content'))
+        if tag=='meta' and attrs.get('property')=='og:description':self.social_descriptions.append(attrs.get('content'))
+        if tag=='a' and attrs.get('href','').endswith('/cover.html'):self.cover_links.append(attrs['href'])
         if tag=='meta' and attrs.get('name')=='robots':self.robots.append(attrs.get('content',''))
         if tag=='a' and attrs.get('class')=='discussion-link':self.discussion.append(attrs)
         if tag=='svg' and attrs.get('class')=='discussion-icon':self.discussion_icons.append(attrs)
@@ -90,6 +98,28 @@ def verify_home_footer(text, expected):
         require(icon.get('aria-hidden') == 'true' and icon.get('focusable') == 'false', 'Follow icon must be decorative')
 
 
+def verify_site_identity(output, public_base):
+    # Report a stale build directly, before the bundled analytics check fails on a different origin.
+    head = Links()
+    head.feed((output / 'index.html').read_text(encoding='utf-8').split('</head>', 1)[0])
+    require(head.canonicals == [public_base],
+            f'Expected homepage {public_base}, found {head.canonicals}. '
+            f'Rebuild with python build.py --release --public-base {public_base}')
+    expected_verification = {
+        build.HK_BASE: [build.HK_GOOGLE_VERIFICATION],
+        build.LEGACY_PUBLIC_BASE: [build.LEGACY_GOOGLE_VERIFICATION],
+    }.get(public_base, [])
+    require(head.google_verifications == expected_verification, 'Google verification does not match the public base')
+    key = build.HK_INDEXNOW_KEY
+    key_file = output / (key + '.txt')
+    if public_base == build.HK_BASE:
+        robots = (output / 'robots.txt').read_text(encoding='utf-8')
+        require(f'Sitemap: {public_base}sitemap.xml' in robots.splitlines(), 'Missing sitemap in robots.txt')
+        require(key_file.read_text(encoding='utf-8') == key, 'IndexNow verification failed')
+    else:
+        require(not key_file.exists(), 'Unexpected nightpages.hk IndexNow key')
+
+
 def verify_public_metadata(output, data, public_base, source_records, preview_text):
     indexed_books = build.projection(data, ordinary=True)['books']
     shareable = {book['slug'] for book in data['books'] if build.library_eligible(book)}
@@ -98,6 +128,8 @@ def verify_public_metadata(output, data, public_base, source_records, preview_te
     sitemap = {public_base: None}
     canonical = {'index.html': public_base}
     social = {'index.html': [('og:url', public_base), ('og:image', public_base + 'assets/window.webp')]}
+    descriptions = {}
+    cover_pages = []
     structured = {}
     rss_links = {}
     library_urls = {}
@@ -107,6 +139,7 @@ def verify_public_metadata(output, data, public_base, source_records, preview_te
         cover = build.public_cover(book)
         if cover:
             path = build.url(book).lstrip('/') + 'cover.html'
+            cover_pages.append(path)
             canonical[path] = public_base + path
             image = public_base + 'assets/covers/' + cover
             sitemap[canonical[path]] = image
@@ -134,17 +167,16 @@ def verify_public_metadata(output, data, public_base, source_records, preview_te
             sitemap[canonical[path]] = public_base + cover_path if chapter is None and cover_path else None
             if book['slug'] in shareable:
                 social[path] = [('og:url', canonical[path]), ('og:image', public_base + image)]
+                if chapter:
+                    summary = chapter['summary'].strip() if chapter['summaryExclusion'] is None else ''
+                    descriptions[path] = summary or book['shelfBlurb'] or f'{book["author"]["penName"]}的作品，可於夜行紙頁閱讀。'
+
+    require(sorted(source_records['index.html'][0].cover_links) == sorted(cover_pages),
+            'Static bookshelf must link once to each approved warning cover')
+    require(all(path not in preview_text for path in cover_pages), 'Standalone preview links to an external cover page')
 
     namespace = {'site':'http://www.sitemaps.org/schemas/sitemap/0.9',
                  'image':'http://www.google.com/schemas/sitemap-image/1.1'}
-    if public_base == build.HK_BASE:
-        robots = (output / 'robots.txt').read_text(encoding='utf-8')
-        require(f'Sitemap: {public_base}sitemap.xml' in robots.splitlines(), 'Missing sitemap in robots.txt')
-        key = build.HK_INDEXNOW_KEY
-        require((output / (key + '.txt')).read_text(encoding='utf-8') == key, 'IndexNow verification failed')
-        head = (output / 'index.html').read_text(encoding='utf-8').split('</head>', 1)[0]
-        require(f'name="google-site-verification" content="{build.HK_GOOGLE_VERIFICATION}"' in head,
-                'Google verification missing on homepage')
     entries = ET.parse(output / 'sitemap.xml').findall('site:url', namespace)
     actual_sitemap = {entry.findtext('site:loc', namespaces=namespace):
                       entry.findtext('image:image/image:loc', namespaces=namespace) for entry in entries}
@@ -173,20 +205,30 @@ def verify_public_metadata(output, data, public_base, source_records, preview_te
         return {slug: {key: value for key, value in book.items() if key in ('publicURL', 'feedURL')}
                 for slug, book in json.loads(match[1]).items()}
 
-    old_home = re.compile(re.escape(build.PUBLIC_BASE + 'index.html') + r'(?=["<]|\\(?:u003c|"))')
+    old_home = re.compile(re.escape(build.LEGACY_PUBLIC_BASE + 'index.html') + r'(?=["<]|\\(?:u003c|"))')
     for path, (parser, page) in source_records.items():
         require(parser.canonicals == ([canonical[path]] if path in canonical else []), 'Canonical URL differs: ' + path)
         require(parser.social_urls == social.get(path, []), 'Social URLs differ: ' + path)
+        if path in descriptions:
+            require(parser.descriptions == parser.social_descriptions == [descriptions[path]],
+                    'Chapter search or sharing description differs: ' + path)
+        if path not in canonical or path in cover_pages:
+            require(not parser.descriptions and not parser.social_descriptions, 'Unexpected public description: ' + path)
         require(parser.rss == rss_links.get(path, []), 'RSS discovery URL differs: ' + path)
         if page and path not in canonical:
-            require(any('noindex' in value for value in parser.robots), 'Non-indexable route lacks noindex: ' + path)
+            require(parser.robots == ['noindex, nofollow'], 'Non-indexable route lacks noindex, nofollow: ' + path)
         if not page:
             continue
         text = (output / path).read_text(encoding='utf-8')
-        if public_base != build.PUBLIC_BASE:
+        if public_base != build.LEGACY_PUBLIC_BASE:
             require(not old_home.search(text), 'Old homepage address remains: ' + path)
         records = re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S)
-        if path in structured:
+        if path == 'index.html' and urlsplit(public_base).path == '/':
+            expected_site = {'@context': 'https://schema.org', '@type': 'WebSite',
+                             'name': data['site']['title'], 'alternateName': 'Night Pages',
+                             'url': public_base, 'inLanguage': 'zh-Hant'}
+            require(len(records) == 1 and json.loads(records[0]) == expected_site, 'Website name or URL differs')
+        elif path in structured:
             require(len(records) == 1, 'Book structured metadata missing or repeated: ' + path)
             book_data = json.loads(records[0])
             require((book_data.get('url'), book_data.get('image')) == structured[path], 'Structured public URLs differ: ' + path)
@@ -196,14 +238,15 @@ def verify_public_metadata(output, data, public_base, source_records, preview_te
         expected = library_urls if slug is None else {slug: library_urls[slug]} if slug in library_urls else {}
         require(read_library(text) == expected, 'Book card or subscription URLs differ: ' + path)
     require(read_library(preview_text) == library_urls, 'Single-file book card or subscription URLs differ')
-    if public_base != build.PUBLIC_BASE:
+    if public_base != build.LEGACY_PUBLIC_BASE:
         require(not old_home.search(preview_text), 'Old homepage address remains in single-file preview')
 
 
-def verify(root=ROOT,base_path='nightpages',*,public_base=build.PUBLIC_BASE):
+def verify(root=ROOT,base_path=serve.DEFAULT_BASE_PATH,*,public_base=build.PUBLIC_BASE):
     root=Path(root).resolve();output=root/'dist-release';require((output/'index.html').is_file(),'Build with python build.py --release first')
     public_base=build.normalize_public_base(public_base)
     mount=serve.mount_prefix(base_path)
+    verify_site_identity(output, public_base)
     prefixes=('/', mount) if mount != '/' else ('/',)
     check_workflow(root);data=build.load_site_data(root,release=True);pages=build.make_pages(data)
     app=(output/'assets/app.js').read_text(encoding='utf-8')
@@ -411,11 +454,15 @@ def verify(root=ROOT,base_path='nightpages',*,public_base=build.PUBLIC_BASE):
         for book in data['books']:
             page_routes.update(build.url(book,ch).lstrip('/')+'index.html' for ch in [None,*book['chapters']])
             page_routes.add(build.url(book,book['firstChapter']).lstrip('/'))
+            if build.public_cover(book):
+                page_routes.add(build.url(book).lstrip('/')+'cover.html')
         assets=[('manifest.webmanifest','application/manifest+json'),('assets/app.js','application/javascript'),
                 ('assets/library.js','application/javascript'),('assets/reader.css','text/css'),
                 ('sw.js','application/javascript'),('sitemap.xml','application/xml')]
         assets.extend(('assets/covers/'+name,build.cover_mime(name)) for name in covers)
         assets.extend((path.relative_to(output).as_posix(),'application/rss+xml') for path in output.glob('feeds/*.xml'))
+        if public_base == build.HK_BASE:
+            assets.extend([('robots.txt','text/plain'),(build.HK_INDEXNOW_KEY+'.txt','text/plain')])
         for prefix in prefixes:
             for filename in ('data/authors.json','../data/authors.json','%2e%2e/data/authors.json'):
                 path=prefix+filename
@@ -428,7 +475,11 @@ def verify(root=ROOT,base_path='nightpages',*,public_base=build.PUBLIC_BASE):
     finally:conn.close();server.shutdown();server.server_close();thread.join()
     return dict(books=len(data['books']),chapters=sum(b['chapterCount'] for b in data['books']),ordinaryReadableBooks=len(safe['books']),ordinaryReadableChapters=sum(b['chapterCount'] for b in safe['books']),covers=len(covers),discussionPages=discussion_pages,discussionLinks=discussion_links,linksChecked=checked,httpChecks=http_checks,basePath=mount,publicBase=public_base)
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--root',type=Path,default=ROOT);parser.add_argument('--base-path',default='nightpages');parser.add_argument('--public-base',default=build.PUBLIC_BASE);args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root',type=Path,default=ROOT)
+    parser.add_argument('--base-path',default=serve.DEFAULT_BASE_PATH,help='Local mount path (default: %(default)s)')
+    parser.add_argument('--public-base',default=build.PUBLIC_BASE,help='Expected HTTPS base (default: %(default)s)')
+    args=parser.parse_args()
     try:result=verify(args.root,args.base_path,public_base=args.public_base)
     except (ValueError,OSError,KeyError,ET.ParseError) as error:parser.exit(1,'Release verification failed: '+str(error)+'\n')
     print('Release verified: '+json.dumps(result,ensure_ascii=False))
