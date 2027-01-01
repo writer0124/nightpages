@@ -26,12 +26,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
 # Public collection endpoint only; set to '' to disable analytics in release builds.
 GOATCOUNTER_ENDPOINT = 'https://nightpages.goatcounter.com/count'
-PUBLIC_BASE = 'https://writer0124.github.io/nightpages/'
 HK_BASE = 'https://nightpages.hk/'
+PUBLIC_BASE = HK_BASE
+# Keep the old address fixed when converting links in previously published material.
+LEGACY_PUBLIC_BASE = 'https://writer0124.github.io/nightpages/'
 # Published ownership proofs served only on the corresponding host.
 HK_GOOGLE_VERIFICATION = 'hyN5sRlDfkOZzqHQOrDLU9xPvGrtV8mr5ymEyPQIPdI'
 HK_INDEXNOW_KEY = '2cd4c3ab778f7be6f7cea75d72e2c538'
-GOOGLE_SITE_VERIFICATION = 'PupxfJ6mz4_U9iswxZ7aCRflDXUJoY14dTs2KU96EEQ'
+LEGACY_GOOGLE_VERIFICATION = 'PupxfJ6mz4_U9iswxZ7aCRflDXUJoY14dTs2KU96EEQ'
 RESERVED = {'con', 'prn', 'aux', 'nul'} | {f'{p}{n}' for p in ('com', 'lpt') for n in range(1, 10)}
 
 
@@ -686,7 +688,8 @@ def restricted_shelf_teaser(teaser):
     # This record intentionally has no chapter, summary, timestamp, status or bio.
     title=esc(teaser['title'])
     cover = cover_image(teaser) if teaser.get("coverImage") else '<div class="bookplate bookplate--indigo" aria-hidden="true"><span class="bookplate__emblem">18+</span></div>'
-    return ('<article class="catalog-item restricted-book-teaser"><div class="catalog-item__top">'+a(url(teaser),cover,'restricted-cover-link')
+    cover_url = url(teaser) + 'cover.html' if public_cover(teaser) else url(teaser)
+    return ('<article class="catalog-item restricted-book-teaser"><div class="catalog-item__top">'+a(cover_url,cover,'restricted-cover-link')
             + '<div class="book-info"><div class="kicker">18+</div><h3 class="book-title">'+a(url(teaser),title)+'</h3>'
             + '<div class="book-byline">'+esc(teaser['penName'])+'</div></div><div class="catalog-item__links"><div class="action-row">'
             + a(url(teaser),'確認年齡後閱讀','btn catalog-gate')+'</div></div></div></article>')
@@ -1389,7 +1392,7 @@ def make_pages(data, vignettes=None):
     full = {'/': dict(title=site['title'] + ' — ' + site['subtitle'], mode='home', header=a('/', f'<span class="brand-title">{esc(site["title"])}</span><span class="brand-sub">{esc(site["subtitle"])}</span>', 'brand-link'), body=home(data))}
     # Only explicitly allowed discovery metadata reaches the ordinary shelf.
     teasers=[dict(slug=b['slug'],title=b['title'],penName=b['author']['penName'],
-                  coverImage=public_cover(b),coverAlt='《'+b['title']+'》封面',ageRestricted=True,badge='')
+                  coverImage=public_cover(b),coverAlt='《'+b['title']+'》警告封面',ageRestricted=True,badge='')
              for b in data['books'] if b['slug'] not in safe_books]
     mixed_restriction=any(b['slug'] in safe_books and len(safe_books[b['slug']]['chapters'])<len(b['chapters']) for b in data['books'])
     safe = {'/': dict(full['/'], body=home(ordinary, True, teasers, mixed_restriction))}
@@ -1481,10 +1484,13 @@ def shell(page, site, css, js, single=False, has_restricted=False, preference_so
 <div id="reader-storage-alert" class="reader-storage-alert" role="status"></div><div id="app-toast" class="toast" role="status" aria-live="polite"></div>{js}</body></html>'''
 
 
-def convert_links(fragment, route, single=False):
+def convert_links(fragment, route, single=False, *, release=False):
     def replace(match):
         target = html.unescape(match[2])
-        if target.startswith(('/assets/','/icons/')) or target == '/manifest.webmanifest':
+        # The standalone warning cover exists only in a multi-page release.
+        if target.endswith('/cover.html') and (single or not release):
+            target = target.removesuffix('cover.html')
+        if target.startswith(('/assets/','/icons/')) or target == '/manifest.webmanifest' or target.endswith('/cover.html'):
             value = posixpath.relpath(target.lstrip('/'), route.lstrip('/') or '.')
         elif single:
             value = '#' + target
@@ -1493,6 +1499,11 @@ def convert_links(fragment, route, single=False):
             value = posixpath.relpath(parts.path.lstrip('/') + 'index.html', route.lstrip('/') or '.') + ('?' + parts.query if parts.query else '') + ('#' + parts.fragment if parts.fragment else '')
         return match[1] + esc(value) + match[3]
     return re.sub(r'((?:href|value|src|srcset)=")(/[^"<>]*)(")', replace, fragment)
+
+
+def structured_metadata(info):
+    payload = json.dumps(info, ensure_ascii=False).replace('<', '\\u003c')
+    return f'<script type="application/ld+json">{payload}</script>'
 
 
 def add_book_metadata(outputs, book, public_base):
@@ -1507,11 +1518,10 @@ def add_book_metadata(outputs, book, public_base):
             'url': canonical, 'inLanguage': 'zh-Hant', 'description': blurb}
     if book.get('coverImage'):
         info['image'] = public_base + 'assets/covers/' + book['coverImage']
-    payload = json.dumps(info, ensure_ascii=False).replace('<', '\\u003c')
     head = (f'<link rel="canonical" href="{esc(canonical)}">'
             f'<meta name="description" content="{esc(description)}">'
             '<link rel="icon" href="../../icons/icon-192.png" type="image/png" sizes="192x192">'
-            f'<script type="application/ld+json">{payload}</script>')
+            + structured_metadata(info))
     outputs[path] = outputs[path].replace('</head>', head + '</head>', 1)
 
 
@@ -1593,6 +1603,9 @@ def add_search_metadata(outputs, data, public_base):
             if chapter:
                 number = chapter['chapterNumber']
                 title += f'・第 {number} {book["chapterUnit"]}' if number is not None else '・篇章'
+                if chapter['summaryExclusion'] is None:
+                    description = chapter['summary'].strip() or description
+                head += f'<meta name="description" content="{esc(description)}">'
             head += open_graph(title + '｜夜行紙頁', description, canonical, image, alt, public_base)
             outputs[path] = outputs[path].replace('</head>', head + '</head>', 1)
     readable = set(locations)
@@ -1625,15 +1638,22 @@ def add_search_metadata(outputs, data, public_base):
     site = data['site']
     titles = '、'.join('《' + book['title'] + '》' for book in books[:6])
     description = f"{site['title']}收錄{site['subtitle']}。線上閱讀{titles}，查看各部作品的目錄與最新章節。"
-    verification = GOOGLE_SITE_VERIFICATION
+    verification = None
     if public_base == HK_BASE:
         verification = HK_GOOGLE_VERIFICATION
         outputs['robots.txt'] = f'User-agent: *\nAllow: /\n\nSitemap: {public_base}sitemap.xml\n'
         outputs[HK_INDEXNOW_KEY + '.txt'] = HK_INDEXNOW_KEY
+    elif public_base == LEGACY_PUBLIC_BASE:
+        verification = LEGACY_GOOGLE_VERIFICATION
     head = ('<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">'
             f'<link rel="canonical" href="{esc(public_base)}">'
-            f'<meta name="description" content="{esc(description)}">'
-            f'<meta name="google-site-verification" content="{esc(verification)}">')
+            f'<meta name="description" content="{esc(description)}">')
+    if verification:
+        head += f'<meta name="google-site-verification" content="{esc(verification)}">'
+    if urlsplit(public_base).path == '/':
+        head += structured_metadata({'@context': 'https://schema.org', '@type': 'WebSite',
+                                     'name': site['title'], 'alternateName': 'Night Pages',
+                                     'url': public_base, 'inLanguage': 'zh-Hant'})
     head += open_graph(site['title'] + '｜窗裏還有燈', description, public_base,
                        'assets/window.webp', '窗裏還有燈：香港的夜景', public_base)
     outputs['index.html'] = outputs['index.html'].replace('</head>', head + '</head>', 1)
@@ -1775,10 +1795,10 @@ def release_analytics(root, public_base):
 
 
 def convert_public_home_references(fragment, public_base):
-    if public_base == PUBLIC_BASE:
+    if public_base == LEGACY_PUBLIC_BASE:
         return fragment
-    legacy_home = esc(PUBLIC_BASE + 'index.html')
-    legacy_host = urlsplit(PUBLIC_BASE).netloc
+    legacy_home = esc(LEGACY_PUBLIC_BASE + 'index.html')
+    legacy_host = urlsplit(LEGACY_PUBLIC_BASE).netloc
     host = esc(urlsplit(public_base).netloc)
     fragment = fragment.replace(f'href="{legacy_home}">{legacy_host}...</a>', f'href="/">{host}</a>')
     fragment = fragment.replace(f'href="{legacy_home}"', 'href="/"')
@@ -1866,7 +1886,7 @@ html[data-theme="dark"] .site-logo { filter:brightness(0) invert(.94); }
     age_progress = [book['slug'] for book in data['books'] if book['ageRestricted']
                     or any(ch['ageRestricted'] for ch in book['chapters'])]
     def frame_links(fragment, route, single):
-        return convert_links(convert_public_home_references(fragment, public_base), route, single)
+        return convert_links(convert_public_home_references(fragment, public_base), route, single, release=release)
 
     def converted_record(record, route, single=False):
         result = {key: {**record[key], 'header': frame_links(record[key]['header'], route, single),
@@ -2012,7 +2032,7 @@ def main():
     parser.add_argument('--release', action='store_true', help='正式輸出至 dist-release，排除全部示範；作品須 isDemo: false')
     parser.add_argument('--private-content', default=None, help='明確加入站外私人章節到本機 dist／單檔；不可與 --release 同用')
     parser.add_argument('--single-file', default='', help='額外匯出指定 HTML；標準 preview.html／preview-release.html 每次一律同步')
-    parser.add_argument('--public-base', default=PUBLIC_BASE, help='canonical、分享及訂閱使用的公開 HTTPS 基址')
+    parser.add_argument('--public-base', default=PUBLIC_BASE, help='canonical、分享及訂閱使用的公開 HTTPS 基址（預設 %(default)s）')
     args = parser.parse_args()
     try:
         data = build(release=args.release, single_file=args.single_file or None,

@@ -1,45 +1,40 @@
 # 夜行紙頁
 
-這是未發布的獨立開發副本，可在本機建置及離線測試。
+[夜行紙頁](https://nightpages.hk/) 收錄老王與方傑的作品。網站使用 Python 標準函式庫建置，由 GitHub Pages 發布至自訂網域 `nightpages.hk`。
 
 [首頁推薦、書架短介、新書日期及發布指引](docs/book-recommendations.md)
 
-
-老王與方傑的作品閱讀站。Python標準函式庫建置、無外部套件；原碼可用於GitHub Pages專案網址，未設定自訂域名。
+正式站使用根路徑 `/`。分享作品請直接用 `https://nightpages.hk/books/<book-slug>/index.html`，章節用 `https://nightpages.hk/books/<book-slug>/<chapter-slug>/index.html`。舊書籤會自動轉址，新連結請勿加上 `/nightpages/`。
 
 目前九書381篇：後來還有你40、成為我們之前84、習慣離開60、不必變成另一個人62、一生之遙22、各自回家1、有誰共鳴・續90、其18+分支10、有誰共鳴・再續目前1–12章。八書371篇可直接閱讀；18+分支公開書名及指定的警告版封面，簡介／目錄／正文需同分頁年齡確認。搜尋引擎可收錄獨立封面頁及封面圖，分支目錄與章節頁標示 noindex。這是靜態自我聲明，不是身份或存取驗證，公開repo及HTML中仍可讀取已公開的成人內容。
 
 首頁可依書名、作者或類別搜尋。「今晚讀甚麼」沿用書架條件，按可讀時間和本機進度選書。分享書卡使用 Kazuhiko Arase 的 MIT 授權 `qrcode-generator` 2.0.4，本地程式在 `src/assets/library.qrcode.js`，以 `src/assets/masthead.webp` 和 `src/assets/vignettes/` 的窗景合成圖像。我的書單可匯出、匯入 JSON 備份，連載提供 RSS 和 `.ics` 行事曆檔。手機第一次連線開啟已公開的章節後，可離線重開該章與目錄；如需全書，請在目錄按「離線儲存」。
 
-## 你自行上傳與發布
+## 更新原碼與發布
 
-現有正式站為 https://writer0124.github.io/nightpages/ 。如日後將此副本用於更新，上傳後仍須手動執行發布流程。不要把ZIP本身當成網站內容上傳，也不要再包一層資料夾。
+從 `writer0124/nightpages` 的最新 `main` 開始，先按下方指令在本機建置及驗證。提交改動後，仍須手動啟動發布流程才會更新正式網站。
 
-### 建議：GitHub Desktop
+### 使用 GitHub Desktop
 
-1. 先解壓ZIP。用GitHub Desktop登入你自己的帳戶，Clone現有的 `writer0124/nightpages`，選擇main分支。
-2. 把解壓後的**內容**複製到clone根目錄，包含 `.github`、`.gitignore`、`.gitattributes`；覆蓋原README。確認根目錄直接有build.py、src、content、data，工作流程位置精確為 `.github/workflows/pages.yml`。
-3. 自行檢查變更、Commit及Push。這些步驟由你操作，本包不會自行上傳。
+1. 用 GitHub Desktop 登入自己的帳戶，複製或同步 `writer0124/nightpages`，選擇 `main` 分支。
+2. 如使用 ZIP，先解壓，只合併這次要更新的檔案。避免以舊副本覆蓋新的建置設定、工作流程或其他作品。確認根目錄直接有 `build.py`、`src`、`content`、`data` 及 `.github/workflows/pages.yml`。
+3. 檢查變更、Commit 及 Push。生成目錄、單檔預覽及未公開原稿均留在本機。
 
-### 也可用GitHub網頁上傳
+### 使用 GitHub 網頁上傳
 
-[官方限制](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository)：網頁每次最多100個檔案，每個檔案小於25MiB；本包每檔均符合大小限制。
-
-- 先在repo根目錄上傳build.py、serve.py、README、兩個.git檔，以及src、data、tools資料夾，保留原有結構。不要一次上傳整個content（超過100檔）。
-- 在GitHub以Add file → Create new file建立 `content/published/.keep` 並提交，以建立路徑；進入 `content/published/` 後，每次上傳一個**完整具名書籍資料夾**（最大91檔），例如who-resonates-sequel；共九個資料夾。完成後可刪除.keep。每次都確認沒有把章檔直接散放在published根目錄。
-- 瀏覽器可能漏掉隱藏的.github；確認repo中確實有 `.github/workflows/pages.yml`。若漏掉，用Add file → Create new file輸入此完整路徑，把解壓包內同名YAML內容貼上並提交。兩個.git檔也要保留，避免稿件CRLF被Git改動。
+在 GitHub 開啟對應目錄，用 **Add file → Upload files** 上傳已核對的變更。章檔放在 `content/published/<book-slug>/`，並保留現有的 `.github/workflows/pages.yml`、`.gitignore` 及 `.gitattributes`。提交前核對每個檔案的位置，避免覆蓋近期更新。[GitHub 上傳檔案說明及限制](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository)
 
 ### 只在你明確執行時發布
 
 1. Repo的Settings → Pages → Build and deployment → Source，選 **GitHub Actions**。
 2. Actions → **Publish 夜行紙頁 (manual)** → Run workflow，選main，再按Run workflow。
-3. 等build、deploy都綠燈後開啟該次工作流程提供的網址。正式專案網址為 `https://writer0124.github.io/nightpages/`。
+3. 等 build、deploy 都成功後，打開 [正式首頁](https://nightpages.hk/) 和受影響的作品或章節，核對內容及網址。檢查 [robots.txt](https://nightpages.hk/robots.txt) 指向 [網站地圖](https://nightpages.hk/sitemap.xml)。
 
-工作流程只有workflow_dispatch手動觸發，沒有push、PR或排程自動發布。即使日後上傳新章，也須再由你手動Run workflow才更新網站。[GitHub Pages官方工作流程說明](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
+工作流程只接受 `workflow_dispatch`。提交原碼或開設 PR 不會自動部署。每次更新網站都要執行一次發布流程。[GitHub Pages 工作流程說明](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 
 ## 私人造訪統計
 
-正式網站 `https://writer0124.github.io/nightpages/` 使用 GoatCounter。登入 <https://nightpages.goatcounter.com/> 查看流量、熱門作品／章節和來源網域；報表保持私人、逐筆瀏覽紀錄保持關閉，網站不顯示公開計數器。首次發布前在 GoatCounter 設定核對報表權限。
+正式網站 `https://nightpages.hk/` 使用 [GoatCounter 私人報表](https://nightpages.goatcounter.com/) 查看流量、熱門作品／章節和來源網域。逐筆瀏覽紀錄保持關閉，網站不顯示公開計數器。統計中舊站路徑以 `/nightpages/` 開頭，新站首頁為 `/`，作品和章節則在 `/books/` 下。
 
 符合該次建置的公開 HTTPS 來源及路徑範圍的 `--release` 公開頁預設啟用統計，傳送固定頁面路徑、標題及外站來源網域。讀者可在頁尾停用或重新啟用，選擇存於目前瀏覽器。仍存有舊版停用紀錄的瀏覽器會維持停用。較早版本已刪除的撤回紀錄無法辨識，該瀏覽器會套用目前預設，可在頁尾重新停用。全球私隱控制訊號（GPC）優先。18+ 目錄與章節在年齡確認前後均停用統計。[官方計數介面](https://www.goatcounter.com/help/pixel)、[私隱說明](https://www.goatcounter.com/help/privacy)。
 
@@ -49,29 +44,40 @@
 
 ## 本機試跑及維護
 
-Python 3.10以上；CI使用3.12。
+使用 Python 3.10 或以上版本。GitHub Actions 使用 3.12。本機預設公開基址是 `https://nightpages.hk/`，預覽與驗證都使用根路徑 `/`。
 
 ```sh
 python build.py --release
 python tools/verify_release.py
-python serve.py --release --base-path nightpages
+python serve.py --release
 ```
 
-本機開啟 `http://127.0.0.1:8766/nightpages/`，或根路徑 `/`。server只綁127.0.0.1、只提供生成頁面；不提供原碼／作者設定。Ctrl+C停止。多頁dist-release是正式網址來源；額外產生的preview-release.html供單檔比較，不會上傳Pages artifact。
+本機開啟 `http://127.0.0.1:8766/`。伺服器只綁定 127.0.0.1，只提供生成頁面，按 Ctrl+C 停止。正式發布只上傳 `dist-release/`。額外產生的 `preview-release.html` 供單檔比較。若只需私人預覽，可執行 `python build.py` 和 `python serve.py`。
 
-### 試跑未來的自訂域名
+### 核對正式網址及搜尋設定
 
-預設公開基址是 `https://writer0124.github.io/nightpages/`。要以 `https://nightpages.hk/` 產生 canonical、搜尋索引、書卡分享及 RSS，在本機執行以下指令，然後開啟 `http://127.0.0.1:8766/`。
+上述預設指令等同於 [Pages 工作流程](.github/workflows/pages.yml) 明確指定的建置和驗證參數。驗證結果應包含 `"publicBase": "https://nightpages.hk/"` 和 `"basePath": "/"`。
 
 ```sh
 python build.py --release --public-base https://nightpages.hk/
 python tools/verify_release.py --base-path / --public-base https://nightpages.hk/
-python serve.py --release --base-path /
 ```
 
-`--public-base` 接受 Unicode 主機名，例如 `https://夜行紙頁.香港/`，並將主機名轉為 ASCII（Punycode）。每次建置會替換本機 `dist-release` 和 `preview-release.html`。這組指令只用於產生和驗證本機輸出，正式站目前仍使用 GitHub Pages 的專案網址。
+正式建置會把新網址用於 canonical、分享書卡、QR 碼、RSS、行事曆及網站地圖，並產生 `robots.txt`、Google 驗證標記及 IndexNow 驗證檔。驗證器會檢查網址與驗證資料是否吻合。每次正式建置會替換本機 `dist-release/` 和 `preview-release.html`。
 
-正式遷移前，保存現行公開版本的備份，並請讀者在舊網址從「我的書單」匯出 JSON，切換後在新網址匯入。瀏覽器的統計偏好、PWA 離線快取、個人閱讀設定與逐章進度分屬不同來源，無法自動轉移。讀者可在新網址調整統計偏好、儲存離線作品及設定閱讀偏好。以前下載的行事曆提醒仍保留當時的作品網址。
+根網域首頁的 `WebSite` 結構化資料使用「夜行紙頁」和英文別名「Night Pages」。可分享的章節會把已通過簡介檢查的 `summary` 同時用於搜尋描述和 Open Graph 預覽。序幕、獨立短篇或沒有合適摘要的章節沿用書架簡介。搜尋引擎和社交平台會自行決定顯示內容。
+
+在正式書架上按 18+ 警告封面圖可開啟獨立封面頁。書名及閱讀按鈕仍通往年齡確認，目錄與章節不加入網站地圖或分享摘要。單檔和私人預覽沿用年齡確認入口。
+
+### 舊連結與讀者資料
+
+舊站 `https://writer0124.github.io/nightpages/` 的連結會以 301 轉到新站對應頁面。只有重現舊站時，才在建置和驗證兩步同時指定舊 `--public-base`，並在驗證和預覽指定 `--base-path nightpages`。建議在獨立副本測試，避免替換正式輸出。`--public-base` 也接受 Unicode 主機名並轉為 ASCII（Punycode）。
+
+舊網域根頁 [作品書單](https://writer0124.github.io/) 由獨立的 `writer0124/writer0124.github.io` 儲存庫維護。新增、改名或撤下作品時，同步核對書單及各作品入口。一般連載更新毋須改動書單。
+
+書單與閱讀位置按網站分開儲存。若仍能進入舊版，先到「我的書單 → 備份與恢復 → 下載備份」。在新站同一位置選「選取備份檔案」，核對 JSON 內容後按「確認合併」。備份涵蓋公開作品的想讀、追蹤和閱讀位置。已有備份可以直接匯入。離線作品需在新站重新儲存，閱讀設定與統計偏好也要重新選擇。原有行事曆提醒仍保留當時的作品網址。
+
+### 作品維護
 
 公開原碼只含本站目前已確認381篇、九封面、署名、程式、圖示及獨立驗證器；不含完整96章來源、原Word／TXT、歷史audit／個人來源路徑或本機測試歷史。原稿／核對資料應另外保存。
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
+DEFAULT_BASE_PATH = '/'
 
 
 def mount_prefix(base_path):
@@ -22,7 +23,7 @@ def mount_prefix(base_path):
     return f'/{name}/'
 
 
-def make_handler(output, preview, base_path="nightpages"):
+def make_handler(output, preview, base_path=DEFAULT_BASE_PATH):
     output, preview = Path(output).resolve(), Path(preview).resolve()
     name = mount_prefix(base_path).strip('/')
     aliases = ('repo-name', name) if name and name != 'repo-name' else ('repo-name',)
@@ -66,7 +67,7 @@ def main():
     parser = argparse.ArgumentParser(description='私人本機輸出預覽，只綁定 127.0.0.1')
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--release', action='store_true')
-    parser.add_argument('--base-path', default='nightpages', help='使用 / 或專案子路徑名稱，另保留 /repo-name/ 舊測試別名')
+    parser.add_argument('--base-path', default=DEFAULT_BASE_PATH, help='預設使用根路徑 /，可指定專案子路徑名稱，另保留 /repo-name/ 測試別名')
     args = parser.parse_args()
     output = ROOT / ('dist-release' if args.release else 'dist')
     if not (output / 'index.html').is_file():
