@@ -55,6 +55,6 @@ python build.py --release
 python tools/verify_release.py
 ```
 
-驗證結果應顯示 `publicBase` 為 `https://nightpages.hk/`、`basePath` 為 `/`。如使用舊副本，按 [README 的正式站參數](../README.md#核對正式網址及搜尋設定) 明確指定新網址再建置及驗證。
+驗證結果應顯示 `publicBase` 為 `https://writer0124.github.io/nightpages/`、`basePath` 為 `/nightpages/`。如使用舊副本，按 [README 的正式站參數](../README.md#核對正式網址及搜尋設定) 明確指定新網址再建置及驗證。
 
-核對差異後提交到 main，在 GitHub Actions 手動執行 **Publish 夜行紙頁 (manual)**，檢查部署、[正式首頁](https://nightpages.hk/) 及受影響的作品頁。一般換書和調整開關需要重新發布，NEW 自動到期不需要。回復時使用 `git revert <提交編號>` 建立反向提交，再驗證及發布。保留後續已上架的章節。
+核對差異後提交到 main，在 GitHub Actions 手動執行 **Publish 夜行紙頁 (manual)**，檢查部署、[正式首頁](https://writer0124.github.io/nightpages/) 及受影響的作品頁。一般換書和調整開關需要重新發布，NEW 自動到期不需要。回復時使用 `git revert <提交編號>` 建立反向提交，再驗證及發布。保留後續已上架的章節。

@@ -27,9 +27,9 @@ ROOT = Path(__file__).resolve().parent
 # Public collection endpoint only; set to '' to disable analytics in release builds.
 GOATCOUNTER_ENDPOINT = 'https://nightpages.goatcounter.com/count'
 HK_BASE = 'https://nightpages.hk/'
-PUBLIC_BASE = HK_BASE
 # Keep the old address fixed when converting links in previously published material.
 LEGACY_PUBLIC_BASE = 'https://writer0124.github.io/nightpages/'
+PUBLIC_BASE = LEGACY_PUBLIC_BASE
 # Published ownership proofs served only on the corresponding host.
 HK_GOOGLE_VERIFICATION = 'hyN5sRlDfkOZzqHQOrDLU9xPvGrtV8mr5ymEyPQIPdI'
 HK_INDEXNOW_KEY = '2cd4c3ab778f7be6f7cea75d72e2c538'

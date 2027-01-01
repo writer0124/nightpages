@@ -9,7 +9,7 @@ const jsQR = require('jsqr');
 
 const project = path.resolve(__dirname, '..');
 const release = path.join(project, 'dist-release');
-const publicBase = new URL(process.env.LIBRARY_PUBLIC_BASE || 'https://nightpages.hk/');
+const publicBase = new URL(process.env.LIBRARY_PUBLIC_BASE || 'https://writer0124.github.io/nightpages/');
 const prefix = publicBase.pathname;
 const screenshots = process.env.LIBRARY_SCREENSHOTS;
 const types = {

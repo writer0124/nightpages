@@ -12,7 +12,7 @@ from tools import verify_release
 class PublicBaseTests(unittest.TestCase):
     def test_site_name_is_scoped_to_the_root_and_escapes_script_text(self):
         site = {'title': 'Test </script>', 'subtitle': 'Sample'}
-        for base in [build.PUBLIC_BASE, 'https://example.test/', build.LEGACY_PUBLIC_BASE]:
+        for base in [build.HK_BASE, 'https://example.test/', build.LEGACY_PUBLIC_BASE]:
             with self.subTest(base=base):
                 outputs = {'index.html': '<head></head>'}
                 build.add_search_metadata(outputs, {'site': site, 'books': []}, base)
@@ -75,19 +75,19 @@ class PublicBaseTests(unittest.TestCase):
                 self.assertEqual(parser.links.count(gate), 2 if linked else 3)
         self.assertNotIn('cover.html', build.restricted_shelf_teaser(dict(teaser, coverImage=None)))
 
-    def test_production_defaults_use_the_hk_root_for_sharing_and_subscriptions(self):
-        self.assertEqual(build.PUBLIC_BASE, 'https://nightpages.hk/')
-        self.assertEqual(serve.DEFAULT_BASE_PATH, '/')
+    def test_production_defaults_use_the_project_path_for_sharing_and_subscriptions(self):
+        self.assertEqual(build.PUBLIC_BASE, 'https://writer0124.github.io/nightpages/')
+        self.assertEqual(serve.DEFAULT_BASE_PATH, '/nightpages/')
         book = dict(slug='sample', title='Test', author={'penName': 'Author'}, category='連載',
                     status='已收錄', chapterUnit='章', ageRestricted=False, isDemo=False,
                     chapters=[], coverImage='sample.webp', shelfBlurb='Blurb')
         links = build.library_books({'books': [book]}, {})['sample']
-        self.assertEqual(links['publicURL'], 'https://nightpages.hk/books/sample/index.html')
-        self.assertEqual(links['feedURL'], 'https://nightpages.hk/feeds/sample.xml')
+        self.assertEqual(links['publicURL'], 'https://writer0124.github.io/nightpages/books/sample/index.html')
+        self.assertEqual(links['feedURL'], 'https://writer0124.github.io/nightpages/feeds/sample.xml')
 
     def test_search_files_match_only_their_own_site(self):
         data = {'site': {'title': 'Test', 'subtitle': 'Sample'}, 'books': []}
-        for base, proof in [(build.PUBLIC_BASE, build.HK_GOOGLE_VERIFICATION),
+        for base, proof in [(build.HK_BASE, build.HK_GOOGLE_VERIFICATION),
                             (build.LEGACY_PUBLIC_BASE, build.LEGACY_GOOGLE_VERIFICATION),
                             ('https://example.test/project/', None)]:
             with self.subTest(base=base):
@@ -112,9 +112,9 @@ class PublicBaseTests(unittest.TestCase):
             output = Path(root) / 'dist-release'
             output.mkdir()
             (output / 'index.html').write_text(
-                '<head><link rel="canonical" href="https://writer0124.github.io/nightpages/"></head>',
+                '<head><link rel="canonical" href="https://nightpages.hk/"></head>',
                 encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'Rebuild with python build.py --release --public-base https://nightpages.hk/'):
+            with self.assertRaisesRegex(ValueError, 'Rebuild with python build.py --release --public-base https://writer0124.github.io/nightpages/'):
                 verify_release.verify(root)
 
     def test_mixed_site_verification_is_rejected(self):
@@ -125,7 +125,7 @@ class PublicBaseTests(unittest.TestCase):
                 f'<meta name="google-site-verification" content="{build.LEGACY_GOOGLE_VERIFICATION}"></head>',
                 encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'Google verification'):
-                verify_release.verify_site_identity(output, build.PUBLIC_BASE)
+                verify_release.verify_site_identity(output, build.HK_BASE)
 
     def test_normalizes_host_and_scope(self):
         self.assertEqual(build.normalize_public_base('HTTPS://NIGHTPAGES.HK'), 'https://nightpages.hk/')
@@ -146,8 +146,8 @@ class PublicBaseTests(unittest.TestCase):
         source = (f'<p><a href="{legacy_url}">writer0124.github.io...</a></p>'
                   f'<p>{legacy_url}</p><a href="{legacy_url}#anchor">其他連結</a>')
         self.assertEqual(build.convert_public_home_references(source, build.LEGACY_PUBLIC_BASE), source)
-        fragment = build.convert_public_home_references(source, build.PUBLIC_BASE)
-        self.assertEqual(build.convert_public_home_references(fragment, build.PUBLIC_BASE), fragment)
+        fragment = build.convert_public_home_references(source, build.HK_BASE)
+        self.assertEqual(build.convert_public_home_references(fragment, build.HK_BASE), fragment)
         self.assertIn('<p>https://nightpages.hk/</p>', fragment)
         self.assertIn(f'<a href="{legacy_url}#anchor">其他連結</a>', fragment)
         route = '/books/a-lifetime-away/example/'
